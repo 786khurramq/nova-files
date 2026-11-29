@@ -54,10 +54,11 @@ fun AppRoot(c: AppContainer, state: AppState, activity: Activity) {
         LaunchedEffect(msg) { msg?.let { snackbar.showSnackbar(it); c.transfers.consumeMessage() } }
         LaunchedEffect(Unit) { c.cloud.notices.collect { c.transfers.toast(it) } }
         // After a successful sign-in, open that account's files.
-        LaunchedEffect(Unit) { c.cloud.auth.connected.collect { id -> state.showSettings = false; state.tab = Tab.CLOUD; state.cloudAccount = id } }
+        LaunchedEffect(Unit) { c.cloud.auth.connected.collect { id -> state.showSettings = false; state.showSearch = false; state.tab = Tab.CLOUD; state.cloudAccount = id } }
 
         BackHandler(enabled = state.showSettings) { state.showSettings = false }
-        BackHandler(enabled = !state.showSettings && state.tab != Tab.HOME && state.tab != Tab.FILES) { state.tab = Tab.HOME }
+        BackHandler(enabled = state.showSearch && !state.showSettings) { state.showSearch = false }
+        BackHandler(enabled = !state.showSettings && !state.showSearch && state.tab != Tab.HOME && state.tab != Tab.FILES) { state.tab = Tab.HOME }
 
         Box(Modifier.fillMaxSize().background(Nova.colors.bg)) {
             if (wide) {
@@ -85,6 +86,7 @@ fun AppRoot(c: AppContainer, state: AppState, activity: Activity) {
 @Composable
 private fun Content(c: AppContainer, state: AppState, activity: Activity) {
     if (state.showSettings) { SettingsScreen(c, state, activity); return }
+    if (state.showSearch) { com.nova.files.search.SearchScreen(c, state, activity); return }
     when (state.tab) {
         Tab.HOME -> HomeScreen(c, state)
         Tab.FILES -> FilesScreen(c, state, activity)
@@ -103,7 +105,8 @@ private fun TopBar(state: AppState) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).background(Brush.linearGradient(listOf(Spectrum.Documents, Spectrum.Apps, Spectrum.Transfer)), RoundedCornerShape(50)))
         Spacer(Modifier.width(10.dp))
-        Text(if (state.showSettings) "Settings" else state.tab.label, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+        Text(if (state.showSettings) "Settings" else if (state.showSearch) "Search" else state.tab.label, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+        if (!state.showSettings) NovaIconButton(if (state.showSearch) Icons.Rounded.Close else Icons.Rounded.Search, if (state.showSearch) "Close search" else "Search") { state.showSearch = !state.showSearch }
         NovaIconButton(if (state.showSettings) Icons.Rounded.Close else Icons.Rounded.Settings, "Settings") { state.showSettings = !state.showSettings }
     }
 }
@@ -114,8 +117,8 @@ private fun BottomBar(state: AppState) {
     NavigationBar(containerColor = c.surface, tonalElevation = 0.dp) {
         Tab.entries.forEach { t ->
             NavigationBarItem(
-                selected = state.tab == t && !state.showSettings,
-                onClick = { state.tab = t; state.showSettings = false },
+                selected = state.tab == t && !state.showSettings && !state.showSearch,
+                onClick = { state.tab = t; state.showSettings = false; state.showSearch = false },
                 icon = { Icon(t.icon, t.label) },
                 label = { Text(t.label, fontSize = 10.sp, maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(selectedIconColor = c.onAccent, indicatorColor = c.accent, unselectedIconColor = c.muted, unselectedTextColor = c.muted, selectedTextColor = c.text),
@@ -137,9 +140,9 @@ private fun SideRail(state: AppState, isTv: Boolean) {
         Tab.entries.forEachIndexed { i, t ->
             val src = remember { MutableInteractionSource() }
             val focused by src.collectIsFocusedAsState()
-            val selected = state.tab == t && !state.showSettings
+            val selected = state.tab == t && !state.showSettings && !state.showSearch
             Surface(
-                onClick = { state.tab = t; state.showSettings = false },
+                onClick = { state.tab = t; state.showSettings = false; state.showSearch = false },
                 interactionSource = src,
                 shape = RoundedCornerShape(16.dp),
                 color = when { selected -> c.accent.copy(alpha = 0.18f); focused -> c.surfaceHigh; else -> Color.Transparent },

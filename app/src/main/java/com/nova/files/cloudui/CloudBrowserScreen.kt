@@ -61,6 +61,14 @@ fun CloudBrowserScreen(c: AppContainer, state: AppState, account: AccountEntity)
     var refresh by remember { mutableIntStateOf(0) }
     var session by remember { mutableStateOf<AccountSession?>(null) }
     val folderId = stack.last().first
+    // Universal Search asked to show a folder of this account.
+    LaunchedEffect(account.id, state.cloudJump) {
+        val j = state.cloudJump ?: return@LaunchedEffect
+        if (j.accountId != account.id) return@LaunchedEffect
+        state.cloudJump = null; search = null
+        while (stack.size > 1) stack.removeAt(stack.size - 1)
+        if (j.folderId != null) stack.add(j.folderId to j.name)
+    }
 
     fun handle(e: Throwable) {
         val ce = e as? CloudException ?: CloudException.Network(e)

@@ -42,6 +42,30 @@ class ProvidersTest {
         org.junit.Assert.assertFalse(g.hasFullAccess(null))
     }
 
+    @Test fun driveUniversalSearchQuery() = runBlocking {
+        val g = GoogleDriveProvider
+        assertEquals("trashed = false and name contains 'tax' and name contains 'O\\'Brien' and (mimeType = 'application/pdf')",
+            g.driveQuery(SearchSpec(terms = listOf("tax", "O'Brien"), categories = setOf(SearchCategory.PDF))))
+        val content = g.driveQuery(SearchSpec(phrases = listOf("annual report"), content = true, modifiedAfter = 0L))
+        assertEquals("trashed = false and (name contains 'annual report' or fullText contains '\"annual report\"') and modifiedTime >= '1970-01-01T00:00:00Z'", content)
+        server.enqueue(json("""{"files":[{"id":"a","name":"Tax 2024.pdf","mimeType":"application/pdf","size":"10"}],"nextPageToken":"N"}"""))
+        val page = drive().searchAdvanced(gSession, SearchSpec(terms = listOf("tax")), null)
+        assertEquals(listOf("Tax 2024.pdf"), page.items.map { it.name }); assertEquals("N", page.nextCursor)
+        assertEquals("trashed = false and name contains 'tax'", server.takeRequest().requestUrl!!.queryParameter("q"))
+    }
+
+    @Test fun dropboxUniversalSearchRequest() = runBlocking {
+        server.enqueue(json("""{"matches":[{"metadata":{".tag":"metadata","metadata":{".tag":"file","id":"id:1","name":"Holiday.jpg","path_lower":"/pics/holiday.jpg","path_display":"/Pics/Holiday.jpg","size":5,"is_downloadable":true}}}],"has_more":false}"""))
+        val page = dropbox().searchAdvanced(dbxSession, SearchSpec(terms = listOf("holiday"), extensions = setOf("jpg"), categories = setOf(SearchCategory.IMAGE)), null)
+        assertEquals("Holiday.jpg", page.items.single().name); assertNull(page.nextCursor)
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body, body.contains("\"query\":\"holiday\"")); assertTrue(body, body.contains("\"filename_only\":true"))
+        assertTrue(body, body.contains("\"file_extensions\":[\"jpg\"]")); assertTrue(body, body.contains("\"file_categories\":[\"image\"]"))
+        // Dropbox can't search without a name; no request is made.
+        assertTrue(runCatching { dropbox().searchAdvanced(dbxSession, SearchSpec(categories = setOf(SearchCategory.IMAGE)), null) }.exceptionOrNull() is CloudException.Unsupported)
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun dropboxContentHash() {
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", DropboxContentHasher().digestHex())
         val data = kotlin.random.Random(3).nextBytes(9 * 1024 * 1024 + 17)       // 3 blocks

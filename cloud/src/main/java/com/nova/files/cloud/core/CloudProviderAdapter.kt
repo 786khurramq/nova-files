@@ -35,6 +35,10 @@ interface CloudProviderAdapter {
 
     suspend fun metadata(session: AccountSession, id: String): CloudFile = unsupported(Operation.METADATA)
     suspend fun search(session: AccountSession, query: String, cursor: String?): Page = unsupported(Operation.SEARCH)
+    /** Universal Search. Defaults to the plain name search; providers override to use native filters. */
+    suspend fun searchAdvanced(session: AccountSession, spec: SearchSpec, cursor: String?): Page =
+        if (spec.hasText) search(session, spec.text, cursor)
+        else throw CloudException.Unsupported(Operation.SEARCH, "${providerId.label} needs a name to search for")
     suspend fun createFolder(session: AccountSession, parentId: String?, name: String, conflict: ConflictPolicy): CloudFile = unsupported(Operation.CREATE_FOLDER)
     suspend fun rename(session: AccountSession, item: CloudFile, newName: String): CloudFile = unsupported(Operation.RENAME)
     suspend fun move(session: AccountSession, item: CloudFile, newParentId: String?): CloudFile = unsupported(Operation.MOVE)

@@ -143,6 +143,30 @@ class DropboxProvider(
     override suspend fun metadata(session: AccountSession, id: String): CloudFile =
         parse(session, rpc(session, "files/get_metadata", buildJsonObject { put("path", id) }), null)
 
+    override suspend fun searchAdvanced(session: AccountSession, spec: SearchSpec, cursor: String?): Page {
+        if (cursor == null && !spec.hasText) throw CloudException.Unsupported(Operation.SEARCH, "Dropbox needs a name to search for")
+        val o = if (cursor == null) rpc(session, "files/search_v2", buildJsonObject {
+            // Extensions are passed as a filter; only fall back to them as text when there are no words.
+            put("query", (spec.phrases + spec.terms).joinToString(" ").ifBlank { spec.text }.take(1000))
+            putJsonObject("options") {
+                put("max_results", 100); put("file_status", "active")
+                // Dropbox searches inside files only on some plans; names are always searched.
+                put("filename_only", !spec.content)
+                if (spec.extensions.isNotEmpty()) putJsonArray("file_extensions") { spec.extensions.forEach { add(it) } }
+                val cats = spec.categories.flatMap { c ->
+                    when (c) {
+                        SearchCategory.FOLDER -> listOf("folder"); SearchCategory.IMAGE -> listOf("image"); SearchCategory.VIDEO -> listOf("video")
+                        SearchCategory.AUDIO -> listOf("audio"); SearchCategory.PDF -> listOf("pdf")
+                        SearchCategory.DOCUMENT -> listOf("document", "spreadsheet", "presentation")
+                    }
+                }.distinct()
+                if (cats.isNotEmpty()) putJsonArray("file_categories") { cats.forEach { add(it) } }
+            }
+        }) else rpc(session, "files/search/continue_v2", buildJsonObject { put("cursor", cursor) })
+        val items = o["matches"]?.jsonArray?.mapNotNull { it.asObj()?.obj("metadata")?.obj("metadata") }?.map { parse(session, it, null) } ?: emptyList()
+        return Page(items, if (o.bool("has_more") == true) o.str("cursor") else null)
+    }
+
     override suspend fun search(session: AccountSession, query: String, cursor: String?): Page {
         val o = if (cursor == null) rpc(session, "files/search_v2", buildJsonObject {
             put("query", query); putJsonObject("options") { put("max_results", 100); put("file_status", "active") }

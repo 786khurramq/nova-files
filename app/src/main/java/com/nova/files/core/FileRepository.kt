@@ -55,6 +55,13 @@ object FileTypes {
         }
     }
 
+    /** Read-only view of the extensions behind each category (used by Universal Search). */
+    fun extensions(c: FileCategory): Set<String> = when (c) {
+        FileCategory.DOCUMENT -> doc; FileCategory.IMAGE -> img; FileCategory.AUDIO -> aud
+        FileCategory.VIDEO -> vid; FileCategory.ARCHIVE -> arc; FileCategory.APK -> apk
+        FileCategory.FOLDER, FileCategory.OTHER -> emptySet()
+    }
+
     fun mime(name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase()
         if (ext == "apk") return "application/vnd.android.package-archive"

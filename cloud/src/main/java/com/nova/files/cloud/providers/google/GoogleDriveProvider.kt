@@ -52,6 +52,37 @@ class GoogleDriveProvider(
             "application/vnd.google-apps.drawing" to listOf(ExportFormat("image/png", "png", "PNG"), ExportFormat("application/pdf", "pdf", "PDF")),
         )
 
+        /**
+         * Drive query for Universal Search. Note Drive's `name contains` matches the start of words, and
+         * `fullText contains` covers name, description and indexed file content.
+         */
+        fun driveQuery(spec: SearchSpec): String {
+            val parts = mutableListOf("trashed = false")
+            fun textClause(v: String, phrase: Boolean): String {
+                val nameC = "name contains '${q(v)}'"
+                if (!spec.content) return nameC
+                val full = if (phrase) "fullText contains '\"${q(v)}\"'" else "fullText contains '${q(v)}'"
+                return "($nameC or $full)"
+            }
+            spec.terms.forEach { parts += textClause(it, false) }
+            spec.phrases.forEach { parts += textClause(it, true) }
+            if (spec.extensions.isNotEmpty()) parts += spec.extensions.joinToString(" or ", "(", ")") { "name contains '${q(it)}'" }
+            if (spec.categories.isNotEmpty()) parts += spec.categories.flatMap { c ->
+                when (c) {
+                    SearchCategory.FOLDER -> listOf("mimeType = '$FOLDER'")
+                    SearchCategory.IMAGE -> listOf("mimeType contains 'image/'")
+                    SearchCategory.VIDEO -> listOf("mimeType contains 'video/'")
+                    SearchCategory.AUDIO -> listOf("mimeType contains 'audio/'")
+                    SearchCategory.PDF -> listOf("mimeType = 'application/pdf'")
+                    SearchCategory.DOCUMENT -> listOf("mimeType contains 'text/'", "mimeType contains 'document'", "mimeType contains 'spreadsheet'",
+                        "mimeType contains 'presentation'", "mimeType = 'application/msword'", "mimeType = 'application/vnd.ms-excel'",
+                        "mimeType = 'application/vnd.ms-powerpoint'", "mimeType = 'application/rtf'", "mimeType = 'application/epub+zip'")
+                }
+            }.joinToString(" or ", "(", ")")
+            spec.modifiedAfter?.let { parts += "modifiedTime >= '${java.time.Instant.ofEpochMilli(it)}'" }
+            return parts.joinToString(" and ")
+        }
+
         /** Escapes a value for a Drive query string literal. */
         fun q(v: String) = v.replace("\\", "\\\\").replace("'", "\\'")
     }
@@ -136,6 +167,12 @@ class GoogleDriveProvider(
     }
 
     override suspend fun metadata(session: AccountSession, id: String): CloudFile = parse(session, get(session, url("files/$id", "fields" to FILE_FIELDS)))
+
+    override suspend fun searchAdvanced(session: AccountSession, spec: SearchSpec, cursor: String?): Page {
+        val o = get(session, url("files", "q" to driveQuery(spec),
+            "fields" to "nextPageToken,files($FILE_FIELDS)", "pageSize" to "100", "pageToken" to cursor, "spaces" to "drive"))
+        return Page(o["files"]?.jsonArray?.mapNotNull { it.asObj() }?.map { parse(session, it) } ?: emptyList(), o.str("nextPageToken"))
+    }
 
     override suspend fun search(session: AccountSession, query: String, cursor: String?): Page {
         val o = get(session, url("files", "q" to "name contains '${q(query)}' and trashed = false",
