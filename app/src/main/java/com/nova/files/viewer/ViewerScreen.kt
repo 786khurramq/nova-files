@@ -71,6 +71,7 @@ fun ViewerScreen(act: FileViewerActivity, c: AppContainer, f: ExternalFile?, err
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf<String?>(null) }
+    var extracting by remember { mutableStateOf(false) }
     fun toast(m: String) { scope.launch { snackbar.showSnackbar(m) } }
 
     Scaffold(containerColor = colors.bg, snackbarHost = { SnackbarHost(snackbar) }) { pad ->
@@ -110,12 +111,16 @@ fun ViewerScreen(act: FileViewerActivity, c: AppContainer, f: ExternalFile?, err
                             }
                         }
                     }
+                    if (f.kind == ViewKind.ZIP) item { NovaButton("Extract", Icons.Rounded.Unarchive) { extracting = true } }
                     item { NovaButton("Send to device", Icons.AutoMirrored.Rounded.Send, color = Spectrum.Transfer) { act.sendToDevice(f) } }
                     item { NovaButton("Open with…", Icons.AutoMirrored.Rounded.OpenInNew) { act.openElsewhere(f)?.let(::toast) } }
                     if (!c.profile.isTv) item { NovaButton("Share", Icons.Rounded.Share) { act.share(f)?.let(::toast) } }
                 }
                 Spacer(Modifier.height(8.dp))
             }
+            if (extracting && f != null) com.nova.files.ui.screens.ZipExtractDialog(c,
+                com.nova.files.ui.screens.ZipSource.External(f.name, f.size, c.transfers.receiveRoot()) { act.contentResolver.openInputStream(f.uri) ?: throw java.io.IOException("Can't read ${f.name}") },
+                onDismiss = { extracting = false }, onOpenFolder = { d -> extracting = false; act.openFolder(d.absolutePath) })
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     error != null -> EmptyState(Icons.Rounded.ErrorOutline, "Can't open file", error)

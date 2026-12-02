@@ -66,6 +66,7 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
     var dialog by remember { mutableStateOf<String?>(null) } // "mkdir" | "rename" | "delete" | "sort" | "perm"
     var opProgress by remember { mutableStateOf<String?>(null) }
     var hasAccess by remember { mutableStateOf(c.files.hasAllFilesAccess()) }
+    var zipFor by remember { mutableStateOf<File?>(null) }
 
     LaunchedEffect(Unit) {
         volumes = c.files.volumes()
@@ -91,6 +92,7 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
     fun click(e: FileEntry) {
         if (selectMode || selection.isNotEmpty()) toggle(e)
         else if (e.isDir) { dir = e.file }
+        else if (isZip(e.file)) zipFor = e.file
         else c.files.open(e.file)?.let { c.transfers.toast(it) }
     }
 
@@ -147,6 +149,9 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
                 item { NovaButton("Copy", Icons.Rounded.ContentCopy) { state.clipboard = Clipboard(selectedFiles.map { it.file }, false); selection = emptySet(); selectMode = false } }
                 item { NovaButton("Move", Icons.Rounded.ContentCut) { state.clipboard = Clipboard(selectedFiles.map { it.file }, true); selection = emptySet(); selectMode = false } }
                 if (selection.size == 1) item { NovaButton("Rename", Icons.Rounded.Edit) { dialog = "rename" } }
+                if (selection.size == 1 && selectedFiles.singleOrNull()?.file?.let(::isZip) == true) item {
+                    NovaButton("Extract", Icons.Rounded.Unarchive) { zipFor = selectedFiles.single().file; selection = emptySet(); selectMode = false }
+                }
                 if (!c.profile.isTv) item { NovaButton("Share", Icons.Rounded.Share) { c.files.share(selectedFiles.map { it.file })?.let { c.transfers.toast(it) } } }
                 item { NovaButton("Delete", Icons.Rounded.Delete, color = Spectrum.Danger) { dialog = "delete" } }
                 item { NovaButton("All", Icons.Rounded.SelectAll) { selection = entries.map { it.path }.toSet() } }
@@ -195,6 +200,12 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
                 }
             }
         }
+    }
+
+    zipFor?.let { z ->
+        ZipExtractDialog(c, ZipSource.Local(z), onDismiss = { zipFor = null; refresh++ },
+            onOpenFolder = { d -> zipFor = null; dir = d; selection = emptySet(); refresh++ },
+            onOpenElsewhere = { c.files.open(z)?.let { c.transfers.toast(it) } })
     }
 
     when (dialog) {

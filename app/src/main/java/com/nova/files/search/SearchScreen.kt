@@ -87,6 +87,7 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
     var picker by remember { mutableStateOf<String?>(null) }
     var actionsFor by remember { mutableStateOf<SearchHit?>(null) }
     var confirmDelete by remember { mutableStateOf<SearchHit?>(null) }
+    var zipFor by remember { mutableStateOf<File?>(null) }
     val groups = remember { mutableStateListOf<Group>() }
     val sessions = remember { mutableStateMapOf<String, AccountSession>() }
     val field = remember { FocusRequester() }
@@ -175,6 +176,7 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
         val cf = h.cloud
         when {
             f != null && h.isDir -> { state.showSearch = false; state.openFolder(f) }
+            f != null && com.nova.files.ui.screens.isZip(f) -> zipFor = f
             f != null -> c.files.open(f)?.let { c.transfers.toast(it) }
             cf != null && cf.isFolder -> { state.cloudJump = CloudJump(cf.accountId, cf.id, cf.name); state.cloudAccount = cf.accountId; state.tab = Tab.CLOUD; state.showSearch = false }
             cf != null -> actionsFor = h
@@ -335,6 +337,12 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
 
     picker?.takeIf { it.startsWith("upload:") }?.let { p ->
         com.nova.files.cloudui.UploadToCloudDialog(c, state, listOf(File(p.removePrefix("upload:")))) { picker = null }
+    }
+
+    zipFor?.let { z ->
+        com.nova.files.ui.screens.ZipExtractDialog(c, com.nova.files.ui.screens.ZipSource.Local(z), onDismiss = { zipFor = null },
+            onOpenFolder = { d -> zipFor = null; state.openFolder(d) },
+            onOpenElsewhere = { c.files.open(z)?.let { c.transfers.toast(it) } })
     }
 
     confirmDelete?.let { h ->
