@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WebDAV servers on a home network (NAS) often only offer http://. Cleartext is allowed so they can be
+  used, but Nova Files warns before connecting and requires the user to confirm. Only the system's
+  certificate authorities are trusted (no user-installed CAs); a private server certificate can be
+  trusted for one WebDAV account only after the user explicitly approves its fingerprint.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

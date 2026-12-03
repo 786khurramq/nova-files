@@ -32,10 +32,19 @@ class CloudHttp(val base: OkHttpClient = defaultBase()) {
         .authenticator(RefreshAuthenticator(tokens))
         .build()
 
-    /** HTTP Basic client for one WebDAV account. Never sent to a different host (see [SameHostAuth]). */
-    fun forBasicAccount(username: String, password: String, host: String): OkHttpClient = base.newBuilder()
-        .addInterceptor(SameHostAuth(host, OkCredentials.basic(username, password, Charsets.UTF_8)))
-        .build()
+    /**
+     * HTTP Basic client for one WebDAV account:
+     * - the password is attached only to requests for exactly [origin] (scheme, host and port);
+     * - redirects are never followed automatically (the provider validates each one itself);
+     * - TLS uses the system's trusted authorities, plus one certificate the user explicitly approved
+     *   ([pinnedSha256]); hostname verification always stays on.
+     */
+    fun forWebDav(origin: Origin, username: String, password: String, pinnedSha256: String?, trust: PinnedTrustManager = PinnedTrustManager(Certs.systemTrustManager(), pinnedSha256)): OkHttpClient =
+        base.newBuilder()
+            .followRedirects(false).followSslRedirects(false)
+            .addInterceptor(SameOriginAuth(origin, OkCredentials.basic(username, password, Charsets.UTF_8)))
+            .apply { if (origin.scheme == "https") sslSocketFactory(trust.socketFactory(), trust) }
+            .build()
 
     companion object {
         fun defaultBase(): OkHttpClient = OkHttpClient.Builder()
@@ -68,11 +77,11 @@ private class RefreshAuthenticator(private val tokens: AccountTokenProvider) : A
     }
 }
 
-/** Adds Basic auth only for requests to the configured host. */
-private class SameHostAuth(private val host: String, private val header: String) : Interceptor {
+/** Adds Basic auth only for requests to exactly the account's origin; strips any other Authorization. */
+internal class SameOriginAuth(private val origin: Origin, private val header: String) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val r = chain.request()
-        return chain.proceed(if (r.url.host.equals(host, true)) r.newBuilder().header("Authorization", header).build() else r)
+        return chain.proceed(if (origin.matches(r.url)) r.newBuilder().header("Authorization", header).build() else r.newBuilder().removeHeader("Authorization").build())
     }
 }
 

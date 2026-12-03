@@ -164,6 +164,8 @@ fun CloudBrowserScreen(c: AppContainer, state: AppState, account: AccountEntity)
                 Muted(listOfNotNull(pid.label, account.email).joinToString(" · "), maxLines = 1)
             }
         }
+        if (pid == ProviderId.WEBDAV) Muted("Uploads to this server restart from the beginning if interrupted – WebDAV has no resumable uploads. Downloads resume.",
+            Modifier.padding(horizontal = 20.dp, vertical = 2.dp), 3)
         if (pid == ProviderId.GOOGLE_DRIVE) {
             // Accounts connected before 0.3.3 (or where the Drive box was unticked) only have drive.file access.
             var limited by remember(account.id) { mutableStateOf(false) }

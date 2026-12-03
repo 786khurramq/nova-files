@@ -16,6 +16,7 @@ import com.nova.files.cloud.db.ConnectionStatus
 import com.nova.files.cloud.db.TransferState
 import com.nova.files.cloud.net.CloudHttp
 import kotlinx.coroutines.flow.Flow
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 
 /** Result of disconnecting, so the UI can tell the user exactly what happened. */
@@ -114,7 +115,11 @@ class AccountRepository(
         val client = when (val c = credentials.get(acct.credentialRef)) {
             is CredentialResult.Ok -> when (val cr = c.credentials) {
                 is Credentials.OAuth -> http.forOAuthAccount(tokenProvider(acct, pid))
-                is Credentials.Password -> http.forBasicAccount(cr.username, cr.password, configValue(acct.configJson, "host") ?: "")
+                is Credentials.Password -> {
+                    val cfg = parseConfig(acct.configJson)
+                    val url = cfg["url"]?.toHttpUrlOrNull() ?: run { markNeedsReconnect(accountId); throw CloudException.AuthRequired(accountId) }
+                    http.forWebDav(com.nova.files.cloud.net.Origin.of(url), cr.username, cr.password, cfg["pin"])
+                }
                 is Credentials.Session -> http.base
             }
             CredentialResult.Missing -> { markNeedsReconnect(accountId); throw CloudException.AuthRequired(accountId) }

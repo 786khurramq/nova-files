@@ -51,12 +51,13 @@ class CloudRuntime(private val app: Context, scope: CoroutineScope) {
     val providers: Map<com.nova.files.cloud.core.ProviderId, com.nova.files.cloud.core.CloudProviderAdapter> = mapOf(
         com.nova.files.cloud.core.ProviderId.GOOGLE_DRIVE to com.nova.files.cloud.providers.google.GoogleDriveProvider(),
         com.nova.files.cloud.core.ProviderId.DROPBOX to com.nova.files.cloud.providers.dropbox.DropboxProvider(),
+        com.nova.files.cloud.core.ProviderId.WEBDAV to com.nova.files.cloud.providers.webdav.WebDavProvider(),
     )
     private val messages = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** Sign-in results and other cloud notices for the UI. */
     val notices: kotlinx.coroutines.flow.SharedFlow<String> = messages
     val auth: CloudAuth = CloudAuth(app, scope, http, pendingAuth, { accounts }, providers) { messages.tryEmit(it) }
-    val accounts = AccountRepository(db, credentials, http, providers = providers.filterKeys { it in auth.configs },
+    val accounts = AccountRepository(db, credentials, http, providers = providers.filterKeys { it in auth.configs || it == com.nova.files.cloud.core.ProviderId.WEBDAV },
         refreshers = auth.configs.keys.mapNotNull { p -> auth.refresher(p)?.let { p to it } }.toMap())
     val queue = TransferQueue(db)
     val engine = TransferEngine(queue, com.nova.files.cloud.transfer.CloudEndpointResolver(app, accounts), onWaitingForNetwork = { RecoveryWorker.schedule(app) })

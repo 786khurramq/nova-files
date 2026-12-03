@@ -66,9 +66,12 @@ class NetworkTest {
         client.newCall(Request.Builder().url(server.url("/start")).build()).execute().close()
         assertEquals("Bearer secret-token", server.takeRequest().getHeader("Authorization"))
         assertNull(other.takeRequest().getHeader("Authorization"))
-        // Basic auth is only ever added for the configured host.
-        val basic = CloudHttp().forBasicAccount("u", "p", "dav.example.invalid")
+        // Basic auth is only ever added for the configured origin (scheme + host + port).
+        val basic = CloudHttp().forWebDav(com.nova.files.cloud.net.Origin("https", "dav.example.invalid", 443), "u", "p", null)
         basic.newCall(Request.Builder().url(other.url("/x")).build()).also { other.enqueue(MockResponse()) }.execute().close()
+        assertNull(other.takeRequest().getHeader("Authorization"))
+        val sameHostOtherPort = CloudHttp().forWebDav(com.nova.files.cloud.net.Origin("http", other.hostName, other.port + 1), "u", "p", null)
+        sameHostOtherPort.newCall(Request.Builder().url(other.url("/y")).build()).also { other.enqueue(MockResponse()) }.execute().close()
         assertNull(other.takeRequest().getHeader("Authorization"))
         assertFalse("HTTPS↔HTTP redirects disabled", CloudHttp().base.followSslRedirects)
         server.shutdown(); other.shutdown()

@@ -46,6 +46,7 @@ fun CloudScreen(c: AppContainer, state: AppState) {
     val ctx = LocalContext.current
     var removing by remember { mutableStateOf<AccountEntity?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var webdav by remember { mutableStateOf<Pair<Boolean, AccountEntity?>?>(null) }
     val available = c.cloud.accounts.availableProviders
 
     state.cloudAccount?.let { id ->
@@ -54,8 +55,10 @@ fun CloudScreen(c: AppContainer, state: AppState) {
         if (accounts.isNotEmpty()) state.cloudAccount = null
     }
 
-    fun signIn(p: ProviderId, reconnect: String? = null) = scope.launch {
-        c.cloud.auth.begin(ctx, p, reconnect)?.let { c.transfers.toast(it) }
+    fun signIn(p: ProviderId, reconnect: String? = null) {
+        // WebDAV uses the server's own username and password, entered in Nova Files.
+        if (p == ProviderId.WEBDAV) { webdav = true to accounts.firstOrNull { it.id == reconnect }; return }
+        scope.launch { c.cloud.auth.begin(ctx, p, reconnect)?.let { c.transfers.toast(it) } }
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -125,7 +128,7 @@ fun CloudScreen(c: AppContainer, state: AppState) {
         Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = Nova.colors.surface) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Add a cloud account", style = MaterialTheme.typography.titleLarge)
-                Muted("You'll sign in on the provider's own page in your browser. Nova Files never sees your password.", maxLines = 3)
+                Muted("Google Drive and Dropbox: you sign in on their own page, so Nova Files never sees your password. WebDAV: you enter your server's address and password, stored encrypted on this device.", maxLines = 5)
                 available.forEach { p ->
                     NovaButton(p.label, providerIcon(p), Modifier.fillMaxWidth()) { adding = false; signIn(p) }
                 }
@@ -133,6 +136,10 @@ fun CloudScreen(c: AppContainer, state: AppState) {
                 NovaButton("Cancel", null, Modifier.fillMaxWidth()) { adding = false }
             }
         }
+    }
+
+    webdav?.let { (_, re) ->
+        WebDavSignInDialog(c, re, onDismiss = { webdav = null }, onConnected = { id -> webdav = null; state.cloudAccount = id })
     }
 
     removing?.let { a ->
@@ -151,7 +158,7 @@ fun CloudScreen(c: AppContainer, state: AppState) {
 private fun plannedPhase(p: ProviderId) = when (p) {
     ProviderId.GOOGLE_DRIVE, ProviderId.DROPBOX -> "Not configured"
     ProviderId.ONEDRIVE -> "Coming next"
-    ProviderId.WEBDAV -> "Planned"
+    ProviderId.WEBDAV -> "Available"
     ProviderId.MEGA -> "Under review"
 }
 

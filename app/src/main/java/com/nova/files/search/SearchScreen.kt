@@ -93,7 +93,8 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
     val field = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
 
-    val searchable = accounts.filter { a -> runCatching { ProviderId.valueOf(a.providerId) }.getOrNull()?.let { c.cloud.accounts.provider(it) } != null }
+    // Only accounts whose provider can search (WebDAV has no standard search).
+    val searchable = accounts.filter { a -> runCatching { ProviderId.valueOf(a.providerId) }.getOrNull()?.let { c.cloud.accounts.provider(it) }?.let { Operation.SEARCH in it.capabilities } == true }
     val request = SearchRequest(text, type, date, size, sort, location, content, settings.showHidden)
     val accountKey = searchable.joinToString { it.id + it.authStatus }
 
