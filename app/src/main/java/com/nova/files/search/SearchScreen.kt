@@ -88,6 +88,11 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
     var actionsFor by remember { mutableStateOf<SearchHit?>(null) }
     var confirmDelete by remember { mutableStateOf<SearchHit?>(null) }
     var zipFor by remember { mutableStateOf<File?>(null) }
+    // Multi-select: started from "Select" in the long-press menu.
+    var selected by remember { mutableStateOf<Map<String, SearchHit>>(emptyMap()) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
+    var uploadFiles by remember { mutableStateOf<List<File>?>(null) }
+    androidx.activity.compose.BackHandler(enabled = selected.isNotEmpty()) { selected = emptyMap() }
     val groups = remember { mutableStateListOf<Group>() }
     val sessions = remember { mutableStateMapOf<String, AccountSession>() }
     val field = remember { FocusRequester() }
@@ -149,6 +154,7 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
     // Debounced search; changing the query or a filter cancels the previous search.
     LaunchedEffect(request, accountKey) {
         groups.clear()
+        selected = emptyMap()
         if (!request.isActive) return@LaunchedEffect
         delay(350)
         val list = buildList {
@@ -240,6 +246,34 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
             item { FilterChipBtn("Search inside files", Icons.Rounded.ManageSearch, content) { content = !content } }
         }
         Spacer(Modifier.height(6.dp))
+        if (selected.isNotEmpty()) {
+            val hits = selected.values.toList()
+            val localFiles = hits.mapNotNull { it.file }
+            val localPlain = hits.filter { it.file != null && !it.isDir }.mapNotNull { it.file }
+            val cloudFiles = hits.mapNotNull { it.cloud }.filter { !it.isFolder && it.kind != ItemKind.SPECIAL }
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                item { Text("${selected.size} selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(end = 6.dp)) }
+                if (localFiles.isNotEmpty()) item { NovaButton("Send", Icons.Rounded.Send, primary = true, color = Spectrum.Transfer) {
+                    rememberQuery(text)
+                    scope.launch(Dispatchers.IO) {
+                        val items = FileSendItem.expand(localFiles)
+                        state.showSearch = false
+                        state.pendingSend = PendingSend(items, localFiles.map { it.absolutePath }, if (localFiles.size == 1) localFiles[0].name else "${localFiles.size} items")
+                    }
+                } }
+                if (localPlain.isNotEmpty() && !c.profile.isTv) item { NovaButton("Share", Icons.Rounded.Share) { c.files.share(localPlain)?.let { c.transfers.toast(it) } } }
+                if (localPlain.isNotEmpty()) item { NovaButton("Upload", Icons.Rounded.CloudUpload) { uploadFiles = localPlain } }
+                if (cloudFiles.isNotEmpty()) item { NovaButton("Download", Icons.Rounded.Download) {
+                    rememberQuery(text)
+                    cloudFiles.forEach { cf -> downloadCloud(cf, if (cf.kind == ItemKind.NATIVE_DOCUMENT) cf.exportFormats.firstOrNull() else null) }
+                    selected = emptyMap()
+                } }
+                item { NovaButton("Delete", Icons.Rounded.Delete, color = Spectrum.Danger) { confirmBulkDelete = true } }
+                item { NovaButton("All", Icons.Rounded.SelectAll) { selected = groups.flatMap { it.hits }.associateBy { it.key } } }
+                item { NovaIconButton(Icons.Rounded.Close, "Clear selection") { selected = emptyMap() } }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
 
         Box(Modifier.weight(1f)) {
             if (!request.isActive) {
@@ -271,7 +305,10 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
                         g.error?.let { e -> item(key = "e-" + g.key) { Muted(e, Modifier.padding(start = 4.dp, bottom = 4.dp), 3) } }
                         g.note?.let { n -> item(key = "n-" + g.key) { Muted(n, Modifier.padding(start = 4.dp, bottom = 4.dp), 3) } }
                         items(g.hits, key = { "r-" + g.key + it.key }) { h ->
-                            ResultRow(c, h, g.account?.let { sessions[it.id] }, onClick = { open(h) }, onMore = { actionsFor = h })
+                            fun toggle() { selected = if (h.key in selected) selected - h.key else selected + (h.key to h) }
+                            ResultRow(c, h, g.account?.let { sessions[it.id] }, h.key in selected,
+                                onClick = { if (selected.isNotEmpty()) toggle() else open(h) },
+                                onMore = { if (selected.isNotEmpty()) toggle() else actionsFor = h })
                         }
                         if (g.hasMore) item(key = "m-" + g.key) {
                             NovaButton(if (g.loading) "Loading…" else "Show more from ${g.title}", Icons.Rounded.ExpandMore, Modifier.fillMaxWidth(), enabled = !g.loading) {
@@ -307,6 +344,7 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
                     Muted(h.where, maxLines = 2)
                     @Composable fun act(label: String, icon: ImageVector, primary: Boolean = false, color: androidx.compose.ui.graphics.Color? = null, block: () -> Unit) =
                         NovaButton(label, icon, Modifier.fillMaxWidth(), primary = primary, color = color) { actionsFor = null; block() }
+                    act("Select", Icons.Rounded.Checklist) { selected = mapOf(h.key to h) }
                     if (f != null) {
                         act(if (h.isDir) "Open folder" else "Open", Icons.Rounded.OpenInNew, primary = true) { open(h) }
                         if (!h.isDir) act("Show in folder", Icons.Rounded.FolderOpen) { f.parentFile?.let { state.showSearch = false; state.openFolder(it) } }
@@ -344,6 +382,38 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
         com.nova.files.ui.screens.ZipExtractDialog(c, com.nova.files.ui.screens.ZipSource.Local(z), onDismiss = { zipFor = null },
             onOpenFolder = { d -> zipFor = null; state.openFolder(d) },
             onOpenElsewhere = { c.files.open(z)?.let { c.transfers.toast(it) } })
+    }
+
+    uploadFiles?.let { files ->
+        com.nova.files.cloudui.UploadToCloudDialog(c, state, files) { uploadFiles = null; selected = emptyMap() }
+    }
+
+    if (confirmBulkDelete) {
+        val hits = selected.values.toList()
+        val cloudCount = hits.count { it.cloud != null }
+        ConfirmDialog("Delete ${hits.size} item${if (hits.size == 1) "" else "s"}?",
+            (if (hits.any { it.file != null }) "Files and folders on this device will be permanently deleted. " else "") +
+                (if (cloudCount > 0) "$cloudCount cloud item${if (cloudCount == 1) "" else "s"} will be deleted from the cloud (Google Drive moves them to its bin). " else "") +
+                "This cannot be undone on this device.",
+            "Delete", { confirmBulkDelete = false }) {
+            confirmBulkDelete = false
+            scope.launch {
+                val gone = HashSet<String>()
+                val local = hits.filter { it.file != null }
+                if (local.isNotEmpty()) c.files.delete(local.map { it.file!! })
+                local.forEach { h -> if (h.file?.exists() == false) gone += h.key }
+                for (h in hits) {
+                    val cf = h.cloud ?: continue
+                    val acct = accounts.firstOrNull { it.id == cf.accountId }
+                    val adapter = c.cloud.accounts.provider(cf.providerId)
+                    if (acct != null && adapter != null && runCatching { adapter.delete(session(acct), cf) }.isSuccess) gone += h.key
+                }
+                val ok = gone.size; val failed = hits.size - ok
+                groups.forEach { g -> g.hits.removeAll { it.key in gone } }
+                selected = emptyMap()
+                c.transfers.toast("Deleted $ok item${if (ok == 1) "" else "s"}" + if (failed > 0) " · $failed couldn't be deleted" else "")
+            }
+        }
     }
 
     confirmDelete?.let { h ->
@@ -385,13 +455,13 @@ private fun GroupHeader(g: Group) {
 }
 
 @Composable
-private fun ResultRow(c: AppContainer, h: SearchHit, session: AccountSession?, onClick: () -> Unit, onMore: () -> Unit) {
+private fun ResultRow(c: AppContainer, h: SearchHit, session: AccountSession?, isSelected: Boolean, onClick: () -> Unit, onMore: () -> Unit) {
     val asFile = h.file ?: File(h.name)
     val thumb: Thumb? = if (h.file != null) {
         val t by rememberThumb(c.thumbs, h.file, h.isDir, h.modified ?: 0, h.size ?: 0, 40.dp); t
     } else h.cloud?.let { cloudThumb(c, it, session) }
     val category = FileTypes.category(h.name, h.isDir)
-    NovaCard(onClick = onClick, onLongClick = onMore, padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp), shape = RoundedCornerShape(16.dp),
+    NovaCard(onClick = onClick, onLongClick = onMore, selected = isSelected, padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp), shape = RoundedCornerShape(16.dp),
         accent = if (h.cloud != null) Spectrum.Cloud else Spectrum.forCategory(category)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             FileThumb(asFile, h.isDir, thumb, 40.dp)
@@ -406,7 +476,8 @@ private fun ResultRow(c: AppContainer, h: SearchHit, session: AccountSession?, o
                 Muted(meta.joinToString(" · "), maxLines = 1)
                 Muted(h.where, maxLines = 1)
             }
-            if (Nova.isTv || h.cloud != null) NovaIconButton(Icons.Rounded.MoreVert, "More actions", onClick = onMore)
+            if (isSelected) Icon(Icons.Rounded.CheckCircle, "Selected", tint = Nova.colors.accent)
+            else if (Nova.isTv || h.cloud != null) NovaIconButton(Icons.Rounded.MoreVert, "More actions", onClick = onMore)
         }
     }
 }
