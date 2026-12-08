@@ -25,6 +25,7 @@ class AppContainer(app: Application) {
     val thumbs = com.nova.files.thumbs.ThumbnailLoader(app)
     val cloud = com.nova.files.cloudui.CloudRuntime(app, scope)
     val transfers = TransferManager(app, scope, settings, profile, identity, trust, history, cloud.queue)
+    val direct by lazy { com.nova.files.transfer.DirectConnection(app, scope, transfers) }
     val localSearch by lazy { com.nova.files.search.LocalSearch(app, files) }
     val searchHistory by lazy { com.nova.files.search.SearchHistory(app) }
 }

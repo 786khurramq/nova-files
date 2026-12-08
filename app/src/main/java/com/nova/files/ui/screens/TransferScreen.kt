@@ -8,6 +8,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -59,6 +60,8 @@ fun TransferScreen(c: AppContainer, state: AppState) {
     val settings by c.settings.settings.collectAsStateWithLifecycle()
     var showQr by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
+    var showDirect by remember { mutableStateOf(false) }
+    val direct by c.direct.state.collectAsStateWithLifecycle()
     val ctxForScan = androidx.compose.ui.platform.LocalContext.current
     // Phones and tablets with a camera can scan another device's QR code; TV boxes show theirs.
     val canScanQr = remember { !c.profile.isTv && ctxForScan.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY) }
@@ -101,6 +104,8 @@ fun TransferScreen(c: AppContainer, state: AppState) {
                     NovaButton("Show QR / IP", Icons.Rounded.QrCode2) { showQr = true }
                     NovaButton("Connect by IP", Icons.Rounded.Lan) { showManual = true }
                     if (canScanQr) NovaButton("Scan QR code", Icons.Rounded.QrCodeScanner) { scanPairingQr(ctxForScan, c) }
+                    val directOn = direct is com.nova.files.transfer.DirectConnection.State.Hosting || direct is com.nova.files.transfer.DirectConnection.State.Joined
+                    NovaButton(if (directOn) "Direct connection: on" else "Direct connection", Icons.Rounded.WifiTethering, primary = directOn, color = if (directOn) Spectrum.Transfer else null) { showDirect = true }
                 }
             }
         }
@@ -146,6 +151,7 @@ fun TransferScreen(c: AppContainer, state: AppState) {
         item { Spacer(Modifier.height(40.dp)) }
     }
 
+    if (showDirect) DirectConnectDialog(c, canScanQr) { showDirect = false }
     if (showQr) QrDialog(c) { showQr = false }
     if (showManual) ManualConnectDialog(c, state) { showManual = false }
 }
@@ -350,6 +356,7 @@ private fun scanPairingQr(ctx: android.content.Context, c: AppContainer) {
         com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(ctx, opts).startScan()
             .addOnSuccessListener { code ->
                 val raw = code.rawValue.orEmpty()
+                if (com.nova.files.transfer.DirectConnection.isDirectLink(raw)) { c.direct.joinFromLink(raw); c.transfers.toast("Joining the direct network…"); return@addOnSuccessListener }
                 val t = if (raw.startsWith("nova://", true)) c.transfers.parseTarget(raw) else null
                 if (t == null) c.transfers.toast("That isn't a Nova Files code. On the other device open Transfer › Show QR / IP.")
                 else { c.transfers.toast("Connecting to ${t.name}…"); c.transfers.pair(t) }
@@ -357,3 +364,72 @@ private fun scanPairingQr(ctx: android.content.Context, c: AppContainer) {
             .addOnFailureListener { c.transfers.toast("QR scanner isn't available right now (it's part of Google Play services). Use Connect by IP instead.") }
     }.onFailure { c.transfers.toast("QR scanner isn't available on this device. Use Connect by IP instead.") }
 }
+
+
+/** Direct connection with no router (Wi-Fi Direct): host a private network, or join one. */
+@Composable
+private fun DirectConnectDialog(c: AppContainer, canScan: Boolean, onDismiss: () -> Unit) {
+    val st by c.direct.state.collectAsStateWithLifecycle()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) c.direct.host() else c.transfers.toast("Permission is needed to host a direct connection. The other device can host instead.")
+    }
+    fun startHosting() {
+        val perm = c.direct.hostPermission()
+        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) c.direct.host()
+        else askPermission.launch(perm)
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(28.dp), color = Nova.colors.surface) {
+            Column(Modifier.padding(24.dp).verticalScrollCompat(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Direct connection", style = MaterialTheme.typography.titleLarge)
+                when (val s = st) {
+                    is com.nova.files.transfer.DirectConnection.State.Idle -> {
+                        Muted("Connect two devices straight to each other – no router or internet needed. One device hosts, the other joins. After that, either device can send to the other.", maxLines = 5)
+                        if (c.direct.canHost()) NovaButton("Host – show a code on this device", Icons.Rounded.WifiTethering, Modifier.fillMaxWidth(), primary = true) { startHosting() }
+                        else Muted("This device can't host (no Wi-Fi Direct). Let the other device host, then join it here.", maxLines = 3)
+                        Text("Join another device", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+                        if (canScan) NovaButton("Scan its code", Icons.Rounded.QrCodeScanner, Modifier.fillMaxWidth()) { scanPairingQr(ctx, c) }
+                        OutlinedTextField(field, { v -> field = v.copy(text = v.text.filter { it.isDigit() }.take(8)) },
+                            label = { Text("8-digit password shown on the host") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            modifier = Modifier.fillMaxWidth().dpadEscape { field })
+                        NovaButton("Join", Icons.Rounded.Link, Modifier.fillMaxWidth(), enabled = field.text.length == 8) { c.direct.joinWithPassword(field.text) }
+                        TextButton(onClick = { c.direct.joinedManually() }) { Text("I've joined its network in Settings › Wi-Fi") }
+                        NovaButton("Close", null, Modifier.fillMaxWidth(), onClick = onDismiss)
+                    }
+                    is com.nova.files.transfer.DirectConnection.State.Working -> {
+                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Spectrum.Transfer)
+                        Muted(s.message, maxLines = 4)
+                        NovaButton("Cancel", null, Modifier.fillMaxWidth()) { c.direct.stop() }
+                    }
+                    is com.nova.files.transfer.DirectConnection.State.Hosting -> {
+                        val bmp = remember(s.link) { qr(s.link, 640) }
+                        Muted("On the other device open Transfer › Direct connection. Phone: tap “Scan its code”. TV: type the password and tap Join.", maxLines = 5)
+                        Image(bmp.asImageBitmap(), "Direct connection QR code", Modifier.align(Alignment.CenterHorizontally).size(220.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(8.dp))
+                        Text("Network: ${s.ssid}", style = MaterialTheme.typography.titleMedium)
+                        Text("Password: ${s.password.chunked(4).joinToString(" ")}", style = MaterialTheme.typography.headlineSmall, color = Nova.colors.accent)
+                        Muted("Keep this device on. Once the other device has joined, send files either way with Send from Files.", maxLines = 4)
+                        NovaButton("Done", Icons.Rounded.Check, Modifier.fillMaxWidth(), primary = true, onClick = onDismiss)
+                        NovaButton("Stop direct connection", Icons.Rounded.Close, Modifier.fillMaxWidth(), color = Spectrum.Danger) { c.direct.stop() }
+                    }
+                    is com.nova.files.transfer.DirectConnection.State.Joined -> {
+                        Text("Connected directly" + (s.peerName?.let { " to $it" } ?: ""), style = MaterialTheme.typography.titleMedium, color = Spectrum.Success)
+                        Muted("You're on ${s.ssid}. Send files either way with Send from Files – the other device appears in the list.", maxLines = 4)
+                        NovaButton("Done", Icons.Rounded.Check, Modifier.fillMaxWidth(), primary = true, onClick = onDismiss)
+                        NovaButton("Disconnect", Icons.Rounded.Close, Modifier.fillMaxWidth(), color = Spectrum.Danger) { c.direct.stop() }
+                    }
+                    is com.nova.files.transfer.DirectConnection.State.Failed -> {
+                        Text(s.message, color = Spectrum.Danger, style = MaterialTheme.typography.bodyMedium)
+                        NovaButton("Try again", Icons.Rounded.Refresh, Modifier.fillMaxWidth(), primary = true) { c.direct.dismissError() }
+                        NovaButton("Close", null, Modifier.fillMaxWidth()) { c.direct.dismissError(); onDismiss() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.verticalScrollCompat(): Modifier = this.verticalScroll(androidx.compose.foundation.rememberScrollState())
