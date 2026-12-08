@@ -225,7 +225,8 @@ private fun Prompts(c: AppContainer) {
 fun DevicePickerDialog(c: AppContainer, state: AppState, pending: PendingSend) {
     val nearby by c.transfers.discovery.devices.collectAsStateWithLifecycle()
     val trusted by c.trust.devices.collectAsStateWithLifecycle()
-    var manual by remember { mutableStateOf("") }
+    var manualField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    val manual = manualField.text
     val colors = Nova.colors
     LaunchedEffect(Unit) { c.transfers.discovery.probe() }
     fun go(t: com.nova.files.transfer.TransferManager.Target) {
@@ -255,8 +256,8 @@ fun DevicePickerDialog(c: AppContainer, state: AppState, pending: PendingSend) {
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(manual, { manual = it }, label = { Text("IP address (e.g. 192.168.1.20)") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.weight(1f))
+                    OutlinedTextField(manualField, { manualField = it }, label = { Text("IP address (e.g. 192.168.1.20)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.weight(1f).dpadEscape { manualField })
                     Spacer(Modifier.width(10.dp))
                     NovaButton("Send", Icons.Rounded.Send, primary = true, enabled = manual.isNotBlank()) {
                         val t = c.transfers.parseTarget(manual)

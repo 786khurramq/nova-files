@@ -159,6 +159,33 @@ class TransferProtocolTest {
         server.close()
     }
 
+    /** A sender whose data never arrives (e.g. dropped by a VPN) must end with a clear "stalled" error, not hang. */
+    @Test fun stalledLinkIsReportedClearly() = runBlocking {
+        TransferEngine.stallTimeoutMs = 2_000
+        try {
+            val phone = Device("S24 Ultra"); val tv = Device("MINIX")
+            phone.trusted += tv.fp; tv.trusted += phone.fp
+            val dst = tmp("stall")
+            val server = ServerSocket(0)
+            val results = mutableListOf<TransferResult>()
+            val rx = startReceiver(phone, dst, server, results)
+            withContext(Dispatchers.IO) {
+                val s = Socket(); s.connect(InetSocketAddress("127.0.0.1", server.localPort), 5000)
+                val ch = SecureChannel(s)
+                ch.handshake(true, tv.identity, tv.name, "tv", "test")
+                TransferEngine.negotiateTrust(ch, Purpose.TRANSFER, true) { _, _ -> true }
+                ch.send(Msg.Offer("stall-1", listOf(OfferItem("audit.zip", 17_000_000, 1, false)), 17_000_000))
+                assertTrue(ch.receiveMsg() is Msg.Accept)
+                // Say nothing more: no data, no heartbeat – like packets silently dropped on the way.
+                withTimeout(15_000) { rx.join() }
+                ch.close()
+            }
+            val err = results.single().error.orEmpty()
+            assertTrue(err, err.startsWith(TransferEngine.STALL_PREFIX))
+            assertTrue(err, err.contains("MINIX") && err.contains("VPN"))
+        } finally { TransferEngine.stallTimeoutMs = 45_000 }
+    }
+
     @Test fun pathSafety() {
         for (bad in listOf("../etc/passwd", "a/../../b", "/abs", "a\\b", "", "a//b", "./x"))
             assertThrows(bad, ProtocolException::class.java) { PathSafety.sanitize(bad) }

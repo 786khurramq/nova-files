@@ -13,8 +13,8 @@ android {
         applicationId = "com.nova.files"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.5.1-search-select"
+        versionCode = 13
+        versionName = "0.5.2-transfer-fixes"
         val googleClientId = (project.findProperty("nova.googleClientId") as String?).orEmpty()
         val dropboxAppKey = (project.findProperty("nova.dropboxAppKey") as String?).orEmpty()
         buildConfigField("String", "GOOGLE_CLIENT_ID", "\"$googleClientId\"")
@@ -80,6 +80,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("com.google.zxing:core:3.5.3")
+    // Google's QR scanner UI runs inside Play services: free, and needs no camera permission in Nova Files.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Play services brings an old androidx.fragment; the activity-result APIs need 1.3+.
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation(project(":cloud"))
     implementation("androidx.work:work-runtime-ktx:2.10.5")
 

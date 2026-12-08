@@ -101,13 +101,21 @@ private class RateMeter {
 
 object TransferEngine {
 
+    /** Prefix of the error shown when a link stops carrying data (used to decide on retries). */
+    const val STALL_PREFIX = "The connection stalled"
+    fun stallMessage(peer: String) =
+        "$STALL_PREFIX – nothing arrived from $peer for 45 seconds. A VPN or network setting on one device may be blocking large transfers on your home network. Turn the VPN off (or allow local network access in it) and try again."
+
+    /** How long without any frame (data or heartbeat) before a link counts as stalled. Tests shorten it. */
+    @Volatile internal var stallTimeoutMs = 45_000L
+
     /** Starts heartbeats + watchdog so dead links are detected within ~45 s, including while paused. */
     private fun startHeartbeat(ch: SecureChannel): Thread = Thread {
         try {
             while (!ch.socket.isClosed) {
-                Thread.sleep(8000)
+                Thread.sleep(minOf(8000L, stallTimeoutMs / 4))
                 runCatching { ch.send(Msg.Ping) }
-                if (System.currentTimeMillis() - ch.lastReceivedAt > 45_000) { ch.close(); break }
+                if (System.currentTimeMillis() - ch.lastReceivedAt > stallTimeoutMs) { ch.closeStalled(); break }
             }
         } catch (_: InterruptedException) {}
     }.apply { isDaemon = true; name = "nova-heartbeat"; start() }
@@ -232,6 +240,7 @@ object TransferEngine {
             TransferResult(transferId, false, outcomes, done, e.message, cancelled = true)
         } catch (e: Exception) {
             if (control.cancelled) TransferResult(transferId, false, outcomes, done, TransferCancelledException(control.cancelledByPeer).message, cancelled = true)
+            else if (ch.stalled) throw ProtocolException(stallMessage(ch.peer.name), e)
             else throw e
         } finally {
             hb.interrupt(); reader.cancel(); ch.close()
@@ -380,6 +389,7 @@ object TransferEngine {
             if (cancelled) offer.items.filter { !it.dir }.forEach { sink.partialFile(resumeKey(ch.peer.deviceId, it)).delete() }
             val msg = when {
                 cancelled -> TransferCancelledException(control.cancelledByPeer).message
+                ch.stalled -> stallMessage(ch.peer.name) + " Partial data is kept, so sending again resumes."
                 else -> (e.message ?: "Connection lost") + " – partial data kept for resume"
             }
             host.onTransferFinished(ch.peer, offer, TransferResult(offer.transferId, false, outcomes, done, msg, cancelled))

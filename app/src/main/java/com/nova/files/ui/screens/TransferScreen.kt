@@ -59,6 +59,9 @@ fun TransferScreen(c: AppContainer, state: AppState) {
     val settings by c.settings.settings.collectAsStateWithLifecycle()
     var showQr by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
+    val ctxForScan = androidx.compose.ui.platform.LocalContext.current
+    // Phones and tablets with a camera can scan another device's QR code; TV boxes show theirs.
+    val canScanQr = remember { !c.profile.isTv && ctxForScan.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) Thread {
             val items = c.transfers.itemsFromUris(uris)
@@ -97,6 +100,7 @@ fun TransferScreen(c: AppContainer, state: AppState) {
                     }
                     NovaButton("Show QR / IP", Icons.Rounded.QrCode2) { showQr = true }
                     NovaButton("Connect by IP", Icons.Rounded.Lan) { showManual = true }
+                    if (canScanQr) NovaButton("Scan QR code", Icons.Rounded.QrCodeScanner) { scanPairingQr(ctxForScan, c) }
                 }
             }
         }
@@ -294,7 +298,7 @@ private fun QrDialog(c: AppContainer, onDismiss: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 server.addresses.forEach { Text("$it : ${server.port}", style = MaterialTheme.typography.headlineSmall, color = Nova.colors.accent) }
                 Spacer(Modifier.height(8.dp))
-                Muted("On the other device choose Connect by IP and enter the address above. The QR code contains the address and this device's security fingerprint.", maxLines = 5)
+                Muted("On your phone or tablet open Nova Files › Transfer › Scan QR code and point it at this code. Or choose Connect by IP there and enter the address above. The code contains this device's address and security fingerprint, so the connection can't be faked.", maxLines = 6)
                 Spacer(Modifier.height(16.dp))
                 NovaButton("Close", null, Modifier.fillMaxWidth(), onClick = onDismiss)
             }
@@ -310,7 +314,8 @@ private fun qr(text: String, size: Int): Bitmap {
 
 @Composable
 private fun ManualConnectDialog(c: AppContainer, state: AppState, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf("") }
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    val text = field.text
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(28.dp), color = Nova.colors.surface) {
             Column(Modifier.padding(24.dp)) {
@@ -318,8 +323,8 @@ private fun ManualConnectDialog(c: AppContainer, state: AppState, onDismiss: () 
                 Spacer(Modifier.height(6.dp))
                 Muted("Find the address under Transfer › Show QR / IP on the other device.", maxLines = 3)
                 Spacer(Modifier.height(14.dp))
-                OutlinedTextField(text, { text = it }, label = { Text("e.g. 192.168.1.20 or 192.168.1.20:47821") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(field, { field = it }, label = { Text("e.g. 192.168.1.20 or 192.168.1.20:47821") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().dpadEscape { field })
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NovaButton("Pair", Icons.Rounded.Link, Modifier.weight(1f), primary = true) {
@@ -331,4 +336,24 @@ private fun ManualConnectDialog(c: AppContainer, state: AppState, onDismiss: () 
             }
         }
     }
+}
+
+
+/**
+ * Scans another device's Nova Files QR code (Transfer › Show QR / IP) with Google's code scanner and
+ * pairs with it. The code carries the device's security fingerprint, so the connection is verified.
+ */
+private fun scanPairingQr(ctx: android.content.Context, c: AppContainer) {
+    val opts = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+        .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+    runCatching {
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(ctx, opts).startScan()
+            .addOnSuccessListener { code ->
+                val raw = code.rawValue.orEmpty()
+                val t = if (raw.startsWith("nova://", true)) c.transfers.parseTarget(raw) else null
+                if (t == null) c.transfers.toast("That isn't a Nova Files code. On the other device open Transfer › Show QR / IP.")
+                else { c.transfers.toast("Connecting to ${t.name}…"); c.transfers.pair(t) }
+            }
+            .addOnFailureListener { c.transfers.toast("QR scanner isn't available right now (it's part of Google Play services). Use Connect by IP instead.") }
+    }.onFailure { c.transfers.toast("QR scanner isn't available on this device. Use Connect by IP instead.") }
 }

@@ -288,7 +288,8 @@ class TransferManager(
                     lastError = e.message
                     // Security / decline errors are final; only network failures are retried.
                     val m = e.message ?: ""
-                    if (m.contains("declined", true) || m.contains("Security", true) || m.contains("version", true) || m.contains("Authentication", true) || !acceptedOnce) break
+                    val stalled = m.startsWith(TransferEngine.STALL_PREFIX)
+                    if (m.contains("declined", true) || m.contains("Security", true) || m.contains("version", true) || m.contains("Authentication", true) || (!acceptedOnce && !stalled)) break
                 } catch (e: TransferCancelledException) {
                     result = TransferResult(transferId, false, emptyList(), 0, e.message, true)
                 } catch (e: IOException) {
@@ -321,6 +322,8 @@ class TransferManager(
 
     private fun connect(target: Target): SecureChannel {
         val s = Socket()
+        // Use the home network (Wi-Fi/Ethernet) directly, not a VPN tunnel, when Android allows it.
+        lanNetworkFor(target.host)?.let { n -> runCatching { n.bindSocket(s) } }
         s.tcpNoDelay = true; s.keepAlive = true
         s.sendBufferSize = 1 shl 20; s.receiveBufferSize = 1 shl 20
         s.connect(InetSocketAddress(target.host, target.port), 8000)
@@ -333,13 +336,42 @@ class TransferManager(
         return ch
     }
 
+    /**
+     * The Wi-Fi or Ethernet network (never a VPN) whose local subnet contains [host], or null.
+     * Some VPN apps route home-network traffic through their tunnel, where large transfers can stall.
+     */
+    private fun lanNetworkFor(host: String): android.net.Network? = runCatching {
+        val target = java.net.InetAddress.getByName(host) as? java.net.Inet4Address ?: return null
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        @Suppress("DEPRECATION")
+        cm.allNetworks.firstOrNull { n ->
+            val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
+            if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return@firstOrNull false
+            if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) return@firstOrNull false
+            cm.getLinkProperties(n)?.linkAddresses?.any { la ->
+                val a = la.address as? java.net.Inet4Address ?: return@any false
+                sameSubnet(a, target, la.prefixLength)
+            } == true
+        }
+    }.getOrNull()
+
+    private fun sameSubnet(a: java.net.Inet4Address, b: java.net.Inet4Address, prefix: Int): Boolean {
+        if (prefix !in 1..32) return false
+        val mask = if (prefix == 32) -1 else ((-1) shl (32 - prefix))
+        fun v(x: java.net.Inet4Address) = java.nio.ByteBuffer.wrap(x.address).int
+        return (v(a) and mask) == (v(b) and mask)
+    }
+
     /** Pair without sending (both devices confirm the same code). */
     fun pair(target: Target) {
         scope.launch(Dispatchers.IO) {
             try {
                 val ch = connect(target)
                 val trusted = trust.byFingerprint(ch.peer.fingerprint) != null
-                val newly = TransferEngine.negotiateTrust(ch, Purpose.PAIR, trusted) { p, code -> ask { Prompt.Pairing(p, code, true, it) } }
+                // A scanned QR code already proved the other device's identity (its fingerprint is in the code).
+                val newly = TransferEngine.negotiateTrust(ch, Purpose.PAIR, trusted) { p, code ->
+                    if (target.pinnedFingerprint != null) true else ask { Prompt.Pairing(p, code, true, it) }
+                }
                 if (newly || target.pinnedFingerprint != null) remember(ch.peer, target.host, target.port)
                 ch.send(Msg.Bye); ch.close()
                 toast(if (newly) "Paired with ${ch.peer.name}" else "${ch.peer.name} is already trusted")

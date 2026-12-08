@@ -55,6 +55,9 @@ class SecureChannel(val socket: Socket) : AutoCloseable {
     lateinit var verificationCode: String; private set
 
     @Volatile var lastReceivedAt = System.currentTimeMillis(); private set
+    /** True when the heartbeat watchdog closed the link because nothing arrived for too long. */
+    @Volatile var stalled = false; private set
+    fun closeStalled() { stalled = true; close() }
 
     // ---------- plaintext (handshake only) ----------
     private fun writePlain(b: ByteArray) = synchronized(writeLock) {
