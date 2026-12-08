@@ -62,6 +62,10 @@ fun TransferScreen(c: AppContainer, state: AppState) {
     var showManual by remember { mutableStateOf(false) }
     var showDirect by remember { mutableStateOf(false) }
     val direct by c.direct.state.collectAsStateWithLifecycle()
+    // A code scanned with the Camera app starts joining in the background: show its progress.
+    LaunchedEffect(direct) {
+        if (direct is com.nova.files.transfer.DirectConnection.State.Working || direct is com.nova.files.transfer.DirectConnection.State.Failed) showDirect = true
+    }
     val ctxForScan = androidx.compose.ui.platform.LocalContext.current
     // Phones and tablets with a camera can scan another device's QR code; TV boxes show theirs.
     val canScanQr = remember { !c.profile.isTv && ctxForScan.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY) }

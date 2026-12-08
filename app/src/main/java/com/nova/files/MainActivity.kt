@@ -64,7 +64,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Intent.ACTION_VIEW -> intent.data?.takeIf { it.scheme == "nova" }?.let { uri ->
-                c.transfers.parseTarget(uri.toString())?.let { c.transfers.pair(it); state.tab = Tab.TRANSFER }
+                if (com.nova.files.transfer.DirectConnection.isDirectLink(uri.toString())) {
+                    // Direct connection code scanned with the Camera app: join that network, then pair.
+                    c.direct.joinFromLink(uri.toString()); state.tab = Tab.TRANSFER
+                    c.transfers.toast("Joining the direct network…")
+                } else c.transfers.parseTarget(uri.toString())?.let { c.transfers.pair(it); state.tab = Tab.TRANSFER }
             }
         }
         if (intent.getStringExtra("open") == "transfer") state.tab = Tab.TRANSFER

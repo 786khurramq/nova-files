@@ -74,6 +74,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="nova" android:host="pair" />
+                <!-- Direct connection codes, so the phone's Camera app can open them in Nova Files too. -->
+                <data android:scheme="nova" android:host="direct" />
             </intent-filter>
         </activity>
 
