@@ -186,6 +186,56 @@ class TransferProtocolTest {
         } finally { TransferEngine.stallTimeoutMs = 45_000 }
     }
 
+    /** Same shape as BtSocket: a Socket facade over plain streams, with no timeouts and no network address. */
+    private class StreamOnlySocket(private val inner: Socket) : Socket() {
+        @Volatile private var closed = false
+        override fun getInputStream() = inner.getInputStream()
+        override fun getOutputStream() = inner.getOutputStream()
+        override fun close() { closed = true; inner.close() }
+        override fun isClosed() = closed
+        override fun isConnected() = !closed
+        override fun setSoTimeout(timeout: Int) {}
+        override fun getSoTimeout() = 0
+        override fun setTcpNoDelay(on: Boolean) {}
+        override fun setKeepAlive(on: Boolean) {}
+        override fun getInetAddress(): java.net.InetAddress? = null
+    }
+
+    /** The transfer engine runs unchanged over a stream-only link (how Bluetooth is carried), in both directions. */
+    @Test fun transferOverStreamOnlyLinkBothWays() = runBlocking {
+        val phone = Device("S24 Ultra"); val tv = Device("MINIX")
+        phone.trusted += tv.fp; tv.trusted += phone.fp
+        for ((sender, receiver) in listOf(tv to phone, phone to tv)) {
+            val src = tmp("bt-src"); val dst = tmp("bt-dst")
+            randomFile(File(src, "audit.zip"), 3_000_000 + 7, 42)
+            val server = ServerSocket(0)
+            val results = mutableListOf<TransferResult>()
+            val rx = launch(Dispatchers.IO) {
+                val ch = SecureChannel(StreamOnlySocket(server.accept()))
+                ch.handshake(false, receiver.identity, receiver.name, "phone", "test")
+                TransferEngine.serve(ch, object : TransferEngine.ReceiverHost {
+                    override fun isTrusted(peer: PeerInfo) = peer.fingerprint in receiver.trusted
+                    override suspend fun confirmPairing(peer: PeerInfo, code: String) = false
+                    override fun onPaired(peer: PeerInfo) {}
+                    override suspend fun reviewOffer(peer: PeerInfo, offer: Msg.Offer, trusted: Boolean, freeBytes: Long, neededBytes: Long): String? = null
+                    override fun sink() = FileReceiveSink(dst)
+                    override fun onTransferFinished(peer: PeerInfo, offer: Msg.Offer, result: TransferResult) { results += result }
+                })
+            }
+            val res = withContext(Dispatchers.IO) {
+                val raw = Socket(); raw.connect(InetSocketAddress("127.0.0.1", server.localPort), 5000)
+                val ch = SecureChannel(StreamOnlySocket(raw))
+                ch.handshake(true, sender.identity, sender.name, "tv", "test", receiver.fp)
+                TransferEngine.negotiateTrust(ch, Purpose.TRANSFER, true) { _, _ -> true }
+                TransferEngine.send(ch, "bt-${sender.name}", FileSendItem.expand(listOf(File(src, "audit.zip"))), TransferControl(), object : TransferListener {})
+            }
+            withTimeout(20_000) { rx.join() }
+            assertTrue("${sender.name} → ${receiver.name}: ${res.error}", res.success)
+            assertTrue(results.single().success)
+            assertArrayEquals(File(src, "audit.zip").readBytes(), File(dst, "audit.zip").readBytes())
+        }
+    }
+
     @Test fun pathSafety() {
         for (bad in listOf("../etc/passwd", "a/../../b", "/abs", "a\\b", "", "a//b", "./x"))
             assertThrows(bad, ProtocolException::class.java) { PathSafety.sanitize(bad) }

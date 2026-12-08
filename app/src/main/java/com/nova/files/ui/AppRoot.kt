@@ -253,6 +253,14 @@ fun DevicePickerDialog(c: AppContainer, state: AppState, pending: PendingSend) {
                             go(com.nova.files.transfer.TransferManager.Target(t.name, t.type, t.lastHost, t.lastPort.takeIf { it > 0 } ?: 47821, t.deviceId, t.fingerprint))
                         }
                     }
+                    // Bluetooth: devices paired in Android's Bluetooth settings (slower, but no Wi-Fi needed).
+                    val btDevices = c.transfers.bluetooth.pairedDevices()
+                    if (btDevices.isNotEmpty()) item { Muted("Bluetooth – slower, no Wi-Fi needed", Modifier.padding(top = 6.dp)) }
+                    items(btDevices, key = { "bt" + it.address }) { b ->
+                        DeviceRow(b.name, b.type, "Bluetooth", false, true) {
+                            go(com.nova.files.transfer.TransferManager.Target(b.name, b.type, "", 0, null, bluetooth = b.address))
+                        }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {

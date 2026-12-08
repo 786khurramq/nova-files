@@ -61,6 +61,7 @@ fun TransferScreen(c: AppContainer, state: AppState) {
     var showQr by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
     var showDirect by remember { mutableStateOf(false) }
+    var showBluetooth by remember { mutableStateOf(false) }
     val direct by c.direct.state.collectAsStateWithLifecycle()
     // A code scanned with the Camera app starts joining in the background: show its progress.
     LaunchedEffect(direct) {
@@ -110,6 +111,7 @@ fun TransferScreen(c: AppContainer, state: AppState) {
                     if (canScanQr) NovaButton("Scan QR code", Icons.Rounded.QrCodeScanner) { scanPairingQr(ctxForScan, c) }
                     val directOn = direct is com.nova.files.transfer.DirectConnection.State.Hosting || direct is com.nova.files.transfer.DirectConnection.State.Joined
                     NovaButton(if (directOn) "Direct connection: on" else "Direct connection", Icons.Rounded.WifiTethering, primary = directOn, color = if (directOn) Spectrum.Transfer else null) { showDirect = true }
+                    if (c.transfers.bluetooth.supported()) NovaButton("Bluetooth", Icons.Rounded.Bluetooth) { showBluetooth = true }
                 }
             }
         }
@@ -156,6 +158,7 @@ fun TransferScreen(c: AppContainer, state: AppState) {
     }
 
     if (showDirect) DirectConnectDialog(c, canScanQr) { showDirect = false }
+    if (showBluetooth) BluetoothDialog(c) { showBluetooth = false }
     if (showQr) QrDialog(c) { showQr = false }
     if (showManual) ManualConnectDialog(c, state) { showManual = false }
 }
@@ -437,3 +440,51 @@ private fun DirectConnectDialog(c: AppContainer, canScan: Boolean, onDismiss: ()
 
 @Composable
 private fun Modifier.verticalScrollCompat(): Modifier = this.verticalScroll(androidx.compose.foundation.rememberScrollState())
+
+
+/** Bluetooth: send and receive with paired devices, no Wi-Fi needed. */
+@Composable
+private fun BluetoothDialog(c: AppContainer, onDismiss: () -> Unit) {
+    val bt = c.transfers.bluetooth
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val listening by bt.listening.collectAsStateWithLifecycle()
+    var refresh by remember { mutableStateOf(0) }
+    val enableBt = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { bt.startIfPossible(); refresh++ }
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) bt.startIfPossible() else c.transfers.toast("Bluetooth access is needed to send and receive over Bluetooth.")
+        refresh++
+    }
+    // Re-check when the dialog opens or after an action (Bluetooth can be switched on elsewhere).
+    LaunchedEffect(refresh) { bt.startIfPossible() }
+    val hasPermission = remember(refresh) { bt.hasPermission() }
+    val on = remember(refresh) { bt.isOn() }
+    val devices = remember(refresh, listening) { bt.pairedDevices() }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(28.dp), color = Nova.colors.surface) {
+            Column(Modifier.padding(24.dp).verticalScrollCompat(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Bluetooth", style = MaterialTheme.typography.titleLarge)
+                Muted("Send and receive files with a paired device – no Wi-Fi or router needed. Bluetooth is much slower than Wi-Fi (roughly 1–2 minutes for 17 MB), and transfers are encrypted the same way.", maxLines = 6)
+                when {
+                    !hasPermission -> NovaButton("Allow Bluetooth access", Icons.Rounded.Bluetooth, Modifier.fillMaxWidth(), primary = true) { bt.permission()?.let { askPermission.launch(it) } }
+                    !on -> NovaButton("Turn on Bluetooth", Icons.Rounded.Bluetooth, Modifier.fillMaxWidth(), primary = true) {
+                        runCatching { enableBt.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+                            .onFailure { c.transfers.toast("Turn Bluetooth on in Settings, then come back.") }
+                    }
+                    else -> {
+                        Pill(if (listening) "Ready to receive over Bluetooth" else "Not receiving over Bluetooth", if (listening) Spectrum.Success else Nova.colors.muted)
+                        if (!listening) NovaButton("Start receiving", Icons.Rounded.Download, Modifier.fillMaxWidth()) { bt.startIfPossible(); refresh++ }
+                        Text("Paired devices", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                        if (devices.isEmpty()) Muted("None yet. Pair the two devices in Bluetooth settings first.", maxLines = 3)
+                        devices.forEach { d -> Muted("• ${d.name}", maxLines = 1) }
+                        Muted("To send: choose files (Send from Files, or long-press › Send) and pick the device under “Bluetooth”. The other device needs Nova Files open with Bluetooth on.", maxLines = 6)
+                    }
+                }
+                NovaButton("Pair a device in Bluetooth settings", Icons.Rounded.Settings, Modifier.fillMaxWidth()) {
+                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                        .onFailure { c.transfers.toast("Open Settings › Bluetooth to pair the devices.") }
+                }
+                NovaButton("Close", null, Modifier.fillMaxWidth()) { refresh++; onDismiss() }
+            }
+        }
+    }
+}

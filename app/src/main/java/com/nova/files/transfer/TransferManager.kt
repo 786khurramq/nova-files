@@ -102,6 +102,7 @@ class TransferManager(
     fun start() {
         if (serverJob?.isActive == true) return
         serverJob = scope.launch(Dispatchers.IO) { runServer() }
+        bluetooth.startIfPossible()
         scope.launch {
             settings.settings.map { Triple(it.deviceName, it.discoverable, it.receiveDir) }.distinctUntilChanged().collect { (_, disc, _) ->
                 val port = _server.value.port
@@ -123,7 +124,7 @@ class TransferManager(
         withContext(Dispatchers.Main) { discovery.start(deviceName, profile.typeTag, ss.localPort, settings.settings.value.discoverable) }
         while (scope.isActive && !ss.isClosed) {
             val s = try { ss.accept() } catch (e: IOException) { break }
-            scope.launch(Dispatchers.IO) { handleIncoming(s) }
+            scope.launch(Dispatchers.IO) { handleIncoming(s, s.inetAddress?.hostAddress) }
         }
     }
 
@@ -144,23 +145,23 @@ class TransferManager(
         val probe = File(dir, ".nova-write-test"); probe.writeText("ok"); probe.delete(); true
     }.getOrDefault(false)
 
-    private suspend fun handleIncoming(socket: Socket) {
+    private suspend fun handleIncoming(socket: Socket, remoteHost: String?) {
         socket.tcpNoDelay = true
         socket.keepAlive = true
         socket.soTimeout = 0
         val ch = SecureChannel(socket)
         try {
             socket.soTimeout = 15_000
-            ch.handshake(false, identity, deviceName, profile.typeTag, BuildConfig.VERSION_NAME)
+            handshakeGuard(socket) { ch.handshake(false, identity, deviceName, profile.typeTag, BuildConfig.VERSION_NAME) }
             socket.soTimeout = 240_000 // bounded wait during pairing / approval; heartbeat takes over during transfer
         } catch (e: Exception) { Log.w(tag, "Incoming handshake failed: ${e.message}"); ch.close(); return }
         val peer = ch.peer
-        trust.touch(peer.fingerprint, socket.inetAddress.hostAddress ?: "", 0, peer.name)
+        trust.touch(peer.fingerprint, remoteHost ?: "", 0, peer.name)
         var active: ActiveTransfer? = null
         TransferEngine.serve(ch, object : TransferEngine.ReceiverHost {
             override fun isTrusted(peer: PeerInfo) = trust.byFingerprint(peer.fingerprint) != null
             override suspend fun confirmPairing(peer: PeerInfo, code: String) = ask { Prompt.Pairing(peer, code, false, it) }
-            override fun onPaired(peer: PeerInfo) = remember(peer, socket.inetAddress.hostAddress ?: "", 0)
+            override fun onPaired(peer: PeerInfo) = remember(peer, remoteHost ?: "", 0)
             override fun sink() = FileReceiveSink(receiveRoot())
 
             override suspend fun reviewOffer(peer: PeerInfo, offer: Msg.Offer, trusted: Boolean, freeBytes: Long, neededBytes: Long): String? {
@@ -229,7 +230,9 @@ class TransferManager(
     }
 
     private fun remember(peer: PeerInfo, host: String, port: Int) {
-        trust.upsert(TrustedDevice(peer.deviceId, peer.fingerprint, peer.name, peer.deviceType, System.currentTimeMillis(), host, port, System.currentTimeMillis()))
+        val known = trust.byFingerprint(peer.fingerprint)
+        trust.upsert(TrustedDevice(peer.deviceId, peer.fingerprint, peer.name, peer.deviceType, System.currentTimeMillis(),
+            host.ifEmpty { known?.lastHost ?: "" }, if (port > 0) port else known?.lastPort ?: 0, System.currentTimeMillis()))
     }
 
     private fun upsert(t: ActiveTransfer) {
@@ -239,7 +242,19 @@ class TransferManager(
     fun clearFinished() { _transfers.update { list -> list.filter { it.active } } }
 
     // ------------------------------------------------------------- sending
-    data class Target(val name: String, val type: String, val host: String, val port: Int, val deviceId: String?, val pinnedFingerprint: String? = null)
+    /** Where to send. [bluetooth] (a paired device's address) means: connect over Bluetooth instead of the network. */
+    data class Target(val name: String, val type: String, val host: String, val port: Int, val deviceId: String?, val pinnedFingerprint: String? = null, val bluetooth: String? = null)
+
+    /** Bluetooth as an extra way to connect; incoming Bluetooth connections are served like network ones. */
+    val bluetooth = BluetoothLink(ctx, scope) { s -> handleIncoming(s, null) }
+
+    /** Bluetooth links have no socket timeouts, so bound the handshake separately (20 s). */
+    private fun <T> handshakeGuard(socket: Socket, block: () -> T): T {
+        if (socket !is BtSocket) return block()
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        Thread { runCatching { Thread.sleep(20_000) }; if (!done.get()) socket.close() }.apply { isDaemon = true; start() }
+        try { return block() } finally { done.set(true) }
+    }
 
     fun targetFor(d: NearbyDevice) = Target(d.name, d.type, d.host, d.port, d.deviceId, trust.byId(d.deviceId)?.fingerprint)
 
@@ -317,10 +332,18 @@ class TransferManager(
         e is java.net.ConnectException -> "Could not reach device – check both are on the same network and Nova Files is open on the receiver"
         e is java.net.SocketTimeoutException -> "Connection timed out"
         e is java.net.NoRouteToHostException -> "No route to device – different network or client isolation enabled on router"
+        e.message == BluetoothLink.BT_CONNECT_FAILED -> e.message!!
         else -> e.message ?: "Network error"
     }
 
     private fun connect(target: Target): SecureChannel {
+        target.bluetooth?.let { addr ->
+            val bt = bluetooth.connect(addr)
+            val ch = SecureChannel(bt)
+            try { handshakeGuard(bt) { ch.handshake(true, identity, deviceName, profile.typeTag, BuildConfig.VERSION_NAME, target.pinnedFingerprint) } }
+            catch (e: Exception) { ch.close(); throw e }
+            return ch
+        }
         val s = Socket()
         // Use the home network (Wi-Fi/Ethernet) directly, not a VPN tunnel, when Android allows it.
         lanNetworkFor(target.host)?.let { n -> runCatching { n.bindSocket(s) } }
