@@ -13,8 +13,8 @@ android {
         applicationId = "com.nova.files"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.5.5-bluetooth"
+        versionCode = 17
+        versionName = "0.5.6-tv-transfer-list"
         val googleClientId = (project.findProperty("nova.googleClientId") as String?).orEmpty()
         val dropboxAppKey = (project.findProperty("nova.dropboxAppKey") as String?).orEmpty()
         buildConfigField("String", "GOOGLE_CLIENT_ID", "\"$googleClientId\"")

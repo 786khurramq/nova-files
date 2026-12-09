@@ -80,7 +80,9 @@ fun TransferScreen(c: AppContainer, state: AppState) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(settings.discoverable) { c.transfers.discovery.probe(); if (settings.discoverable) com.nova.files.transfer.TransferService.ensureRunning(ctx) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    // TVs: extra bottom space so nothing sits in the screen-edge area some TVs crop.
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = if (c.profile.isTv) 64.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             NovaCard(accent = Spectrum.Transfer) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,7 +220,8 @@ private fun TransferCard(c: AppContainer, state: AppState, t: ActiveTransfer) {
     val p = t.progress
     val frac = if (t.totalBytes > 0 && p != null) p.bytesDone.toFloat() / t.totalBytes else if (t.status == TransferStatus.DONE) 1f else 0f
     val statusColor = when (t.status) { TransferStatus.DONE -> Spectrum.Success; TransferStatus.FAILED -> Spectrum.Danger; TransferStatus.CANCELLED -> colors.muted; else -> Spectrum.Transfer }
-    NovaCard(accent = statusColor) {
+    // On TV the remote must be able to land on the card (even with no buttons) so it scrolls into view.
+    NovaCard(accent = statusColor, onClick = if (Nova.isTv && !t.active) ({}) else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CategoryBadge(if (t.outgoing) Icons.Rounded.Upload else Icons.Rounded.Download, statusColor)
             Spacer(Modifier.width(12.dp))
@@ -276,7 +279,7 @@ private fun fmtEta(s: Long) = when { s >= 3600 -> "${s / 3600}h ${(s % 3600) / 6
 private fun HistoryRow(c: AppContainer, state: AppState, h: HistoryEntry) {
     val color = if (h.success) Spectrum.Success else if (h.cancelled) Nova.colors.muted else Spectrum.Danger
     val canRetry = h.outgoing && !h.success && h.sources.isNotEmpty() && h.sources.all { File(it).exists() }
-    NovaCard(padding = PaddingValues(14.dp), onClick = if (!h.outgoing && h.success && h.baseDir.isNotBlank()) ({ state.openFolder(File(h.baseDir)) }) else null) {
+    NovaCard(padding = PaddingValues(14.dp), onClick = if (!h.outgoing && h.success && h.baseDir.isNotBlank()) ({ state.openFolder(File(h.baseDir)) }) else if (Nova.isTv) ({}) else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(if (h.outgoing) Icons.Rounded.NorthEast else Icons.Rounded.SouthWest, null, tint = color)
             Spacer(Modifier.width(12.dp))
