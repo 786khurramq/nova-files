@@ -51,7 +51,7 @@ fun AppRoot(c: AppContainer, state: AppState, activity: Activity) {
         val wide = c.profile.isTv || cfg.screenWidthDp >= 720
         val snackbar = remember { SnackbarHostState() }
         val msg by c.transfers.messages.collectAsStateWithLifecycle()
-        LaunchedEffect(msg) { msg?.let { snackbar.showSnackbar(it); c.transfers.consumeMessage() } }
+        LaunchedEffect(msg) { msg?.let { snackbar.showSnackbar(it, duration = if (c.profile.isTv) SnackbarDuration.Long else SnackbarDuration.Short); c.transfers.consumeMessage() } }
         LaunchedEffect(Unit) { c.cloud.notices.collect { c.transfers.toast(it) } }
         // After a successful sign-in, open that account's files.
         LaunchedEffect(Unit) { c.cloud.auth.connected.collect { id -> state.showSettings = false; state.showSearch = false; state.tab = Tab.CLOUD; state.cloudAccount = id } }
@@ -76,7 +76,11 @@ fun AppRoot(c: AppContainer, state: AppState, activity: Activity) {
                     bottomBar = { BottomBar(state) },
                 ) { pad -> Box(Modifier.padding(pad)) { Content(c, state, activity) } }
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 24.dp else 96.dp))
+            // Explicit colours so messages are readable on every theme and TV (dark box, white text).
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (wide) 40.dp else 96.dp)) { data ->
+                Snackbar(data, shape = RoundedCornerShape(16.dp), containerColor = androidx.compose.ui.graphics.Color(0xFF1C2030),
+                    contentColor = androidx.compose.ui.graphics.Color.White, actionColor = Nova.colors.accent)
+            }
             Prompts(c)
             state.pendingSend?.let { DevicePickerDialog(c, state, it) }
         }

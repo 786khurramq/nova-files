@@ -103,6 +103,10 @@ object TransferEngine {
 
     /** Prefix of the error shown when a link stops carrying data (used to decide on retries). */
     const val STALL_PREFIX = "The connection stalled"
+    /** How many sent files may await confirmation at once. */
+    private const val MAX_IN_FLIGHT = 64
+    /** Files at least this big are synced to disk and confirmed one at a time. */
+    private const val SYNC_THRESHOLD = 8L * 1024 * 1024
     fun stallMessage(peer: String) =
         "$STALL_PREFIX – nothing arrived from $peer for 45 seconds. A VPN or network setting on one device may be blocking large transfers on your home network. Turn the VPN off (or allow local network access in it) and try again."
 
@@ -197,6 +201,17 @@ object TransferEngine {
         var done = offsets.indices.filter { !items[it].isDir }.sumOf { offsets[it] }
         val meter = RateMeter()
         val buf = ByteArray(DATA_CHUNK)
+        // Files sent but not yet confirmed. Up to MAX_IN_FLIGHT may be outstanding, so many small files
+        // don't each wait a full network round trip. The receiver confirms them in order.
+        val pending = ArrayDeque<Pair<Int, SendItem>>()
+        suspend fun awaitAck() {
+            val (n, item) = pending.removeFirst()
+            val ack = try { withTimeout(300_000) { acks.receive() } } catch (e: Exception) {
+                readerError?.let { throw it }; control.checkCancelled(); throw ProtocolException("No confirmation from receiver")
+            }
+            outcomes += FileOutcome(item.relPath, item.size, ack.ok, ack.savedAs, ack.error)
+            listener.onProgress(progress(transferId, item, n + 1, fileItems.size, item.size, done, totalBytes, meter.rate, control))
+        }
         try {
             for ((n, idx) in fileItems.withIndex()) {
                 val item = items[idx]
@@ -226,12 +241,11 @@ object TransferEngine {
                     }
                 }
                 ch.send(Msg.FileEnd(idx, Crypto.hex(md.digest())))
-                val ack = try { withTimeout(300_000) { acks.receive() } } catch (e: Exception) {
-                    readerError?.let { throw it }; control.checkCancelled(); throw ProtocolException("No confirmation from receiver")
-                }
-                outcomes += FileOutcome(item.relPath, item.size, ack.ok, ack.savedAs, ack.error)
-                listener.onProgress(progress(transferId, item, n + 1, fileItems.size, item.size, done, totalBytes, meter.rate, control))
+                pending.addLast(n to item)
+                // Big files (or a full window): wait for confirmation now.
+                while (pending.size >= MAX_IN_FLIGHT || (pending.isNotEmpty() && item.size >= SYNC_THRESHOLD)) awaitAck()
             }
+            while (pending.isNotEmpty()) awaitAck()
             ch.send(Msg.Done)
             runCatching { withTimeout(15_000) { reader.join() } }
             val ok = outcomes.all { it.ok }
@@ -358,7 +372,8 @@ object TransferEngine {
                         is Msg.FileEnd -> {
                             val item = offer.items[m.index]
                             if (m.index != curIndex) throw ProtocolException("Bad file end")
-                            curOut!!.flush(); curOut!!.fd.sync(); curOut!!.close(); curOut = null
+                            // Force big files to disk before confirming (resume relies on them); small ones just close.
+                            curOut!!.flush(); if (item.size >= SYNC_THRESHOLD) curOut!!.fd.sync(); curOut!!.close(); curOut = null
                             val digest = Crypto.hex(curMd!!.digest())
                             val ack = if (curWritten != item.size) {
                                 Msg.FileAck(m.index, false, error = "Size mismatch")

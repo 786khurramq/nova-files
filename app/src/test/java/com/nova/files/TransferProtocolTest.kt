@@ -108,11 +108,18 @@ class TransferProtocolTest {
         var rxControl: TransferControl? = null
         val rx = startReceiver(tv, dst, server, results) { rxControl = it }
         val items = FileSendItem.expand(listOf(File(src, "movie.mkv")))
+        // First attempt reads slowly, so the link reliably drops part-way through the file.
+        val slow = items.map { it -> object : SendItem by it {
+            override fun open(): java.io.InputStream = object : java.io.FilterInputStream(it.open()) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int { Thread.sleep(3); return super.read(b, off, len) }
+            }
+        } }
         var killed = false
         val first = runCatching {
-            clientSend(phone, server.localPort, items, "r1", listener = object : TransferListener {
+            clientSend(phone, server.localPort, slow, "r1", listener = object : TransferListener {
                 override fun onProgress(p: TransferProgress) {
-                    if (!killed && p.bytesDone > 10 * 1024 * 1024) { killed = true; throw RuntimeException("link down") }
+                    // Give the receiver a moment to store what it already has, then drop the link.
+                    if (!killed && p.bytesDone > 10 * 1024 * 1024) { killed = true; Thread.sleep(700); throw RuntimeException("link down") }
                 }
             })
         }
@@ -234,6 +241,36 @@ class TransferProtocolTest {
             assertTrue(results.single().success)
             assertArrayEquals(File(src, "audit.zip").readBytes(), File(dst, "audit.zip").readBytes())
         }
+    }
+
+    /** Regression: a folder with thousands of files (file list far above the old 256 KB message limit) transfers fine. */
+    @Test fun thousandsOfFilesInOneTransfer() = runBlocking {
+        val phone = Device("S24 Ultra"); val tv = Device("MINIX")
+        phone.trusted += tv.fp; tv.trusted += phone.fp
+        val src = tmp("many-src"); val dst = tmp("many-dst")
+        val root = File(src, "addons").apply { mkdirs() }
+        repeat(3200) { i ->
+            File(root, "plugin.video.universalsearch/resources/lib/providers/module_${"%04d".format(i)}_with_a_fairly_long_name.py")
+                .apply { parentFile!!.mkdirs(); writeText("# file $i\n") }
+        }
+        val items = FileSendItem.expand(listOf(root))
+        val offerBytes = ProtoJson.encodeToString(Msg.serializer(), Msg.Offer("x", items.map { OfferItem(it.relPath, it.size, it.mtime, it.isDir) }, 0)).length
+        assertTrue("file list should exceed the old limit ($offerBytes bytes)", offerBytes > 263 * 1024)
+        val server = ServerSocket(0)
+        val results = mutableListOf<TransferResult>()
+        val rx = startReceiver(phone, dst, server, results)
+        val res = withContext(Dispatchers.IO) {
+            val s = Socket(); s.connect(InetSocketAddress("127.0.0.1", server.localPort), 5000)
+            val ch = SecureChannel(s)
+            ch.handshake(true, tv.identity, tv.name, "tv", "test", phone.fp)
+            TransferEngine.negotiateTrust(ch, Purpose.TRANSFER, true) { _, _ -> true }
+            TransferEngine.send(ch, "many", items, TransferControl(), object : TransferListener {})
+        }
+        withTimeout(60_000) { rx.join() }
+        assertTrue(res.error, res.success)
+        assertTrue(results.single().success)
+        assertEquals(3200, File(dst, "addons").walkTopDown().count { it.isFile })
+        assertEquals("# file 3199\n", File(dst, "addons/plugin.video.universalsearch/resources/lib/providers/module_3199_with_a_fairly_long_name.py").readText())
     }
 
     @Test fun pathSafety() {

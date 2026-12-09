@@ -232,7 +232,18 @@ private fun TransferCard(c: AppContainer, state: AppState, t: ActiveTransfer) {
             }
             Pill(t.status.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }, statusColor)
         }
-        Spacer(Modifier.height(12.dp))
+        // Live connection state, so it's clear whether the two devices are talking right now.
+        Spacer(Modifier.height(8.dp))
+        val (connText, connColor) = when {
+            t.active && t.status == TransferStatus.CONNECTING -> "● Connecting to ${t.peerName}…" to Spectrum.Transfer
+            t.active && t.status == TransferStatus.RETRYING -> "● Connection lost – reconnecting to ${t.peerName}…" to Spectrum.Downloads
+            t.active -> "● Connected to ${t.peerName}" to Spectrum.Success
+            t.status == TransferStatus.DONE -> "Connection closed – finished" to colors.muted
+            t.status == TransferStatus.CANCELLED -> "Connection closed – cancelled" to colors.muted
+            else -> "Connection closed" to Spectrum.Danger
+        }
+        Text(connText, style = MaterialTheme.typography.labelLarge, color = connColor)
+        Spacer(Modifier.height(8.dp))
         GradientProgress(frac)
         if (p != null && t.active) {
             Spacer(Modifier.height(8.dp))

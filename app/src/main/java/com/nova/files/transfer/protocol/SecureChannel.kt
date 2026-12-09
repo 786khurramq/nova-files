@@ -13,7 +13,12 @@ import javax.crypto.spec.SecretKeySpec
 
 const val MAX_PLAIN_FRAME = 64 * 1024
 const val DATA_CHUNK = 256 * 1024
-private const val MAX_ENC_FRAME = DATA_CHUNK + 1024
+/**
+ * Largest encrypted frame accepted. Data frames are at most [DATA_CHUNK]; control messages can be larger
+ * because a transfer's file list (Offer) grows with the number of files – 32 MB covers ~150,000 files.
+ */
+const val MAX_MESSAGE = 32 * 1024 * 1024
+private const val MAX_ENC_FRAME = MAX_MESSAGE + 1024
 private const val TYPE_MSG: Byte = 1
 private const val TYPE_DATA: Byte = 2
 
@@ -153,6 +158,7 @@ class SecureChannel(val socket: Socket) : AutoCloseable {
 
     fun send(msg: Msg) {
         val b = ProtoJson.encodeToString(Msg.serializer(), msg).toByteArray()
+        if (b.size > MAX_MESSAGE) throw ProtocolException("Too many files in one transfer. Send the folder in smaller parts.")
         writeEncrypted(TYPE_MSG, b, 0, b.size)
     }
 
@@ -162,7 +168,7 @@ class SecureChannel(val socket: Socket) : AutoCloseable {
 
     fun receive(): Incoming = synchronized(readLock) {
         val len = try { input.readInt() } catch (e: EOFException) { throw ProtocolException("Connection closed by other device") }
-        if (len <= 16 || len > MAX_ENC_FRAME) throw ProtocolException("Invalid frame")
+        if (len <= 16 || len > MAX_ENC_FRAME) throw ProtocolException("The other device sent more data than allowed in one message. Update Nova Files on both devices.")
         val buf = ByteArray(len)
         input.readFully(buf)
         val c = recvCipher ?: throw IllegalStateException("No session")
