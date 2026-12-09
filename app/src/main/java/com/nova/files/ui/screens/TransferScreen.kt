@@ -113,6 +113,7 @@ fun TransferScreen(c: AppContainer, state: AppState) {
                     if (canScanQr) NovaButton("Scan QR code", Icons.Rounded.QrCodeScanner) { scanPairingQr(ctxForScan, c) }
                     val directOn = direct is com.nova.files.transfer.DirectConnection.State.Hosting || direct is com.nova.files.transfer.DirectConnection.State.Joined
                     NovaButton(if (directOn) "Direct connection: on" else "Direct connection", Icons.Rounded.WifiTethering, primary = directOn, color = if (directOn) Spectrum.Transfer else null) { showDirect = true }
+                    if (directOn) NovaButton("Turn off", Icons.Rounded.PowerSettingsNew, color = Spectrum.Danger) { c.direct.stop(); c.transfers.toast("Direct connection turned off") }
                     if (c.transfers.bluetooth.supported()) NovaButton("Bluetooth", Icons.Rounded.Bluetooth) { showBluetooth = true }
                 }
             }
@@ -397,6 +398,8 @@ private fun DirectConnectDialog(c: AppContainer, canScan: Boolean, onDismiss: ()
                 when (val s = st) {
                     is com.nova.files.transfer.DirectConnection.State.Idle -> {
                         Muted("Connect two devices straight to each other – no router or internet needed. One device hosts, the other joins. After that, either device can send to the other.", maxLines = 5)
+                        Muted("Direct connection is off. If an old direct network is still running on this device, this clears it:", maxLines = 3)
+                        NovaButton("Make sure it's off", Icons.Rounded.PowerSettingsNew, Modifier.fillMaxWidth()) { c.direct.stop(); c.transfers.toast("Direct connection is off") }
                         if (c.direct.canHost()) NovaButton("Host – show a code on this device", Icons.Rounded.WifiTethering, Modifier.fillMaxWidth(), primary = true) { startHosting() }
                         else Muted("This device can't host (no Wi-Fi Direct). Let the other device host, then join it here.", maxLines = 3)
                         Text("Join another device", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
@@ -422,13 +425,15 @@ private fun DirectConnectDialog(c: AppContainer, canScan: Boolean, onDismiss: ()
                         Text("Password: ${s.password.chunked(4).joinToString(" ")}", style = MaterialTheme.typography.headlineSmall, color = Nova.colors.accent)
                         Muted("Keep this device on. Once the other device has joined, send files either way with Send from Files.", maxLines = 4)
                         NovaButton("Done", Icons.Rounded.Check, Modifier.fillMaxWidth(), primary = true, onClick = onDismiss)
-                        NovaButton("Stop direct connection", Icons.Rounded.Close, Modifier.fillMaxWidth(), color = Spectrum.Danger) { c.direct.stop() }
+                        NovaButton("Restart (new password)", Icons.Rounded.RestartAlt, Modifier.fillMaxWidth()) { c.direct.restart() }
+                        NovaButton("Turn off direct connection", Icons.Rounded.PowerSettingsNew, Modifier.fillMaxWidth(), color = Spectrum.Danger) { c.direct.stop() }
                     }
                     is com.nova.files.transfer.DirectConnection.State.Joined -> {
                         Text("Connected directly" + (s.peerName?.let { " to $it" } ?: ""), style = MaterialTheme.typography.titleMedium, color = Spectrum.Success)
                         Muted("You're on ${s.ssid}. Send files either way with Send from Files – the other device appears in the list.", maxLines = 4)
                         NovaButton("Done", Icons.Rounded.Check, Modifier.fillMaxWidth(), primary = true, onClick = onDismiss)
-                        NovaButton("Disconnect", Icons.Rounded.Close, Modifier.fillMaxWidth(), color = Spectrum.Danger) { c.direct.stop() }
+                        NovaButton("Restart", Icons.Rounded.RestartAlt, Modifier.fillMaxWidth()) { c.direct.restart() }
+                        NovaButton("Turn off direct connection", Icons.Rounded.PowerSettingsNew, Modifier.fillMaxWidth(), color = Spectrum.Danger) { c.direct.stop() }
                     }
                     is com.nova.files.transfer.DirectConnection.State.Failed -> {
                         Text(s.message, color = Spectrum.Danger, style = MaterialTheme.typography.bodyMedium)

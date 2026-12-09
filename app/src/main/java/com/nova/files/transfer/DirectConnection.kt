@@ -165,12 +165,23 @@ class DirectConnection(private val ctx: Context, private val scope: CoroutineSco
 
     // ------------------------------------------------------------------ stop
 
+    /** Turns the direct connection off – including a network left running from an earlier session. */
     @SuppressLint("MissingPermission")
     fun stop() {
         leave()
-        val mgr = p2p; val ch = channel
-        if (mgr != null && ch != null) runCatching { mgr.removeGroup(ch, null) }
+        val mgr = p2p
+        if (mgr != null) runCatching {
+            val ch = channel ?: mgr.initialize(ctx, Looper.getMainLooper(), null).also { channel = it }
+            mgr.removeGroup(ch, null)
+        }
         _state.value = State.Idle
+    }
+
+    /** Off and on again: a host creates a fresh network (new password); a joiner goes back to the start. */
+    fun restart() {
+        val wasHosting = _state.value is State.Hosting
+        stop()
+        if (wasHosting) scope.launch { delay(1200); host() }
     }
 
     private fun leave() { joinCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }; joinCallback = null }
