@@ -67,6 +67,7 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
     var opProgress by remember { mutableStateOf<String?>(null) }
     var hasAccess by remember { mutableStateOf(c.files.hasAllFilesAccess()) }
     var zipFor by remember { mutableStateOf<File?>(null) }
+    var compressFor by remember { mutableStateOf<List<File>?>(null) }
 
     LaunchedEffect(Unit) {
         volumes = c.files.volumes()
@@ -149,6 +150,7 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
                 item { NovaButton("Copy", Icons.Rounded.ContentCopy) { state.clipboard = Clipboard(selectedFiles.map { it.file }, false); selection = emptySet(); selectMode = false } }
                 item { NovaButton("Move", Icons.Rounded.ContentCut) { state.clipboard = Clipboard(selectedFiles.map { it.file }, true); selection = emptySet(); selectMode = false } }
                 if (selection.size == 1) item { NovaButton("Rename", Icons.Rounded.Edit) { dialog = "rename" } }
+                if (selection.isNotEmpty()) item { NovaButton("Compress", Icons.Rounded.Archive) { compressFor = selectedFiles.map { it.file } } }
                 if (selection.size == 1 && selectedFiles.singleOrNull()?.file?.let(::isZip) == true) item {
                     NovaButton("Extract", Icons.Rounded.Unarchive) { zipFor = selectedFiles.single().file; selection = emptySet(); selectMode = false }
                 }
@@ -200,6 +202,11 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
                 }
             }
         }
+    }
+
+    compressFor?.let { files ->
+        ZipCreateDialog(c, files, dir ?: files.first().parentFile!!, onDismiss = { made -> compressFor = null; if (made != null) { selection = emptySet(); selectMode = false }; refresh++ },
+            onOpenFolder = { d -> compressFor = null; selection = emptySet(); selectMode = false; dir = d; refresh++ })
     }
 
     zipFor?.let { z ->
