@@ -36,7 +36,12 @@ data class StorageVolumeInfo(
     val free: Long,
     val removable: Boolean,
     val primary: Boolean,
-) { val used get() = total - free }
+    /** The drive's own name as Android reports it (label may be a nickname set in Nova Files). */
+    val systemLabel: String = label,
+) {
+    val used get() = total - free
+    val renamed get() = label != systemLabel
+}
 
 object FileTypes {
     private val doc = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "odt", "ods", "odp", "csv", "epub", "json", "xml", "html", "htm", "log", "srt")
@@ -109,8 +114,27 @@ class FileRepository(private val ctx: Context) {
         File("/storage").listFiles()?.filter { it.isDirectory && it.canRead() && it.name !in setOf("emulated", "self") }?.forEach {
             if (it.absolutePath !in out) out[it.absolutePath] = stat(it.name, it, true, false)
         }
-        return out.values.sortedByDescending { it.primary }
+        // Nicknames given to drives in Nova Files (the drive itself isn't changed).
+        return out.values.map { v -> volumeNames.get(v.path)?.let { n -> v.copy(label = n, systemLabel = v.label) } ?: v }.sortedByDescending { it.primary }
     }
+
+    /** Names for removable drives, kept in Nova Files only (Android doesn't let apps change a drive's real label). */
+    val volumeNames by lazy { VolumeNames(ctx) }
+
+    /**
+     * Gets a drive ready to be removed: writes any data still in memory to storage. Android doesn't let
+     * ordinary apps eject drives, so the user then taps Eject in system settings (see [ejectSettingsIntents]).
+     */
+    suspend fun prepareForEject() = withContext(Dispatchers.IO) {
+        runCatching { Runtime.getRuntime().exec(arrayOf("sync")).waitFor() }
+    }
+
+    /** System screens where a USB drive can be ejected, best first. */
+    fun ejectSettingsIntents(): List<android.content.Intent> = listOf(
+        android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS,
+        android.provider.Settings.ACTION_MEMORY_CARD_SETTINGS,
+        android.provider.Settings.ACTION_SETTINGS,
+    ).map { android.content.Intent(it).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
 
     private fun stat(label: String, dir: File, removable: Boolean, primary: Boolean): StorageVolumeInfo {
         val (t, f) = runCatching { StatFs(dir.absolutePath).let { it.totalBytes to it.availableBytes } }.getOrDefault(dir.totalSpace to dir.usableSpace)
@@ -244,3 +268,14 @@ class FileRepository(private val ctx: Context) {
 }
 
 fun fmtSize(b: Long): String = com.nova.files.transfer.protocol.TransferEngine.fmt(b)
+
+
+/** Nova Files' own names for drives, keyed by the drive's id (its folder name, e.g. "1A2B-3C4D"). */
+class VolumeNames(ctx: Context) {
+    private val prefs = ctx.getSharedPreferences("nova_volumes", Context.MODE_PRIVATE)
+    fun get(path: File): String? = prefs.getString(path.name, null)?.takeIf { it.isNotBlank() }
+    fun set(path: File, name: String?) {
+        val n = name?.trim()?.take(40)
+        prefs.edit().apply { if (n.isNullOrEmpty()) remove(path.name) else putString(path.name, n) }.apply()
+    }
+}
