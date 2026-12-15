@@ -23,7 +23,6 @@ import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -48,7 +47,7 @@ private data class Beacon(val nova: Int = 1, val id: String, val name: String, v
  *  2. DNS-SD / NSD service "_novafiles._tcp"
  * Beacons only announce presence; nothing is trusted until the authenticated handshake.
  */
-class Discovery(private val ctx: Context, private val scope: CoroutineScope, private val selfId: String) {
+class Discovery(private val ctx: Context, private val scope: CoroutineScope, private val selfId: String, private val lan: LanNetworks) {
     private val tag = "NovaDiscovery"
     private val found = ConcurrentHashMap<String, NearbyDevice>()
     private val _devices = MutableStateFlow<List<NearbyDevice>>(emptyList())
@@ -62,7 +61,9 @@ class Discovery(private val ctx: Context, private val scope: CoroutineScope, pri
     private val resolveQueue = ConcurrentLinkedQueue<NsdServiceInfo>()
     private val resolving = AtomicBoolean(false)
     private var jobs = mutableListOf<Job>()
-    private var socket: DatagramSocket? = null
+    private var udpJobs = mutableListOf<Job>()
+    @Volatile private var socket: DatagramSocket? = null
+    private var udpArgs: Triple<String, Int, String>? = null
 
     @Volatile private var advertise: Beacon? = null
     private val running = AtomicBoolean(false)
@@ -85,6 +86,7 @@ class Discovery(private val ctx: Context, private val scope: CoroutineScope, pri
     fun stop() {
         if (!running.compareAndSet(true, false)) return
         jobs.forEach { it.cancel() }; jobs.clear()
+        udpJobs.forEach { it.cancel() }; udpJobs.clear()
         runCatching { socket?.close() }
         regListener?.let { runCatching { nsd.unregisterService(it) } }; regListener = null
         discListener?.let { runCatching { nsd.stopServiceDiscovery(it) } }; discListener = null
@@ -112,11 +114,28 @@ class Discovery(private val ctx: Context, private val scope: CoroutineScope, pri
         if (prev == null || prev.host != host || prev.name != name) publish()
     }
 
+    /**
+     * The network changed (Wi-Fi reconnect, new address, VPN on/off): reopen the discovery socket on the
+     * current home network and ask nearby devices to announce themselves again.
+     */
+    fun rebind() {
+        if (!running.get()) return
+        val (type, port, name) = udpArgs ?: return
+        udpJobs.forEach { it.cancel() }; udpJobs.clear()
+        runCatching { socket?.close() }; socket = null
+        startUdp(type, port, name)
+        probe()
+    }
+
     // ---------------------------------------------------------------- UDP
     private fun startUdp(type: String, port: Int, name: String) {
-        jobs += scope.launch(Dispatchers.IO) {
+        udpArgs = Triple(type, port, name)
+        udpJobs += scope.launch(Dispatchers.IO) {
             try {
                 val s = DatagramSocket(null).apply { reuseAddress = true; broadcast = true; bind(InetSocketAddress(DISCOVERY_PORT)) }
+                // Send and receive on the home network (Wi-Fi/Ethernet), not a VPN tunnel. If the VPN doesn't
+                // allow this (no bypass permitted), Android refuses and the system's default routing is used.
+                lan.primary()?.let { n -> runCatching { n.bindSocket(s) } }
                 socket = s
                 val buf = ByteArray(2048)
                 while (isActive && !s.isClosed) {
@@ -129,7 +148,7 @@ class Discovery(private val ctx: Context, private val scope: CoroutineScope, pri
                 }
             } catch (e: Exception) { Log.w(tag, "UDP listener stopped: ${e.message}") }
         }
-        jobs += scope.launch(Dispatchers.IO) {
+        udpJobs += scope.launch(Dispatchers.IO) {
             while (isActive) {
                 advertise?.let { sendBeacon(it) }
                 delay(3000)
@@ -151,10 +170,8 @@ class Discovery(private val ctx: Context, private val scope: CoroutineScope, pri
         for (t in targets) runCatching { s.send(DatagramPacket(data, data.size, t, DISCOVERY_PORT)) }
     }
 
-    private fun broadcastAddresses(): List<InetAddress> = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-            .flatMap { it.interfaceAddresses }.mapNotNull { it.broadcast }
-    }.getOrDefault(emptyList())
+    /** Broadcast addresses of the local networks only – never a VPN tunnel. */
+    private fun broadcastAddresses(): List<InetAddress> = lan.broadcastAddresses()
 
     // ---------------------------------------------------------------- NSD
     private fun reRegisterNsd(name: String, port: Int) {
@@ -207,14 +224,5 @@ class Discovery(private val ctx: Context, private val scope: CoroutineScope, pri
                 }
             })
         }.onFailure { resolving.set(false) }
-    }
-
-    companion object {
-        fun localIpv4Addresses(): List<String> = runCatching {
-            NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-                .flatMap { ni -> ni.inetAddresses.toList().filterIsInstance<Inet4Address>().map { ni.name to it.hostAddress!! } }
-                .sortedBy { (n, _) -> if (n.startsWith("wlan") || n.startsWith("eth")) 0 else if (n.startsWith("ap") || n.startsWith("swlan")) 1 else 2 }
-                .map { it.second }.distinct()
-        }.getOrDefault(emptyList())
     }
 }

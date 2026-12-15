@@ -273,6 +273,31 @@ class TransferProtocolTest {
         assertEquals("# file 3199\n", File(dst, "addons/plugin.video.universalsearch/resources/lib/providers/module_3199_with_a_fairly_long_name.py").readText())
     }
 
+    /** A linked phone keeps its identity across address changes; another device at its old address is refused. */
+    @Test fun linkedDeviceIdentitySurvivesAddressChangeAndImpostorIsRefused() = runBlocking {
+        val phone = Device("S24 Ultra"); val tv = Device("MINIX"); val impostor = Device("Someone else")
+        phone.trusted += tv.fp; tv.trusted += phone.fp; impostor.trusted += tv.fp
+        val src = tmp("id-src"); randomFile(File(src, "a.bin"), 50_000, 3)
+        val items = FileSendItem.expand(listOf(File(src, "a.bin")))
+        suspend fun sendTo(receiver: Device): TransferResult {
+            val dst = tmp("id-dst"); val server = ServerSocket(0); val results = mutableListOf<TransferResult>()
+            val rx = startReceiver(receiver, dst, server, results)
+            // The TV only knows the phone by its key fingerprint (pinned), never by its address.
+            val r = runCatching { clientSend(tv, server.localPort, items, "id", expectFp = phone.fp) }
+                .getOrElse { TransferResult("id", false, emptyList(), 0, it.message ?: it.javaClass.simpleName) }
+            withTimeout(15_000) { rx.join() }; server.close()
+            return r
+        }
+        val promptsBefore = tv.pairPrompts
+        // Same phone at a "new address" (a different port here): recognised, no pairing prompt.
+        assertTrue(sendTo(phone).success)
+        assertTrue(sendTo(phone).success)
+        // A different device answering where the phone used to be: rejected by the key check.
+        val bad = sendTo(impostor)
+        assertFalse(bad.success)
+        assertEquals("no re-pairing prompts", promptsBefore, tv.pairPrompts)
+    }
+
     @Test fun pathSafety() {
         for (bad in listOf("../etc/passwd", "a/../../b", "/abs", "a\\b", "", "a//b", "./x"))
             assertThrows(bad, ProtocolException::class.java) { PathSafety.sanitize(bad) }

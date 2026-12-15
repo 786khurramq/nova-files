@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -78,7 +80,12 @@ class TransferManager(
     private val queue: com.nova.files.cloud.transfer.TransferQueue? = null,
 ) {
     private val tag = "NovaTransfer"
-    val discovery = Discovery(ctx, scope, identity.deviceId)
+    /** Which networks are the physical home network (not VPN / mobile data). */
+    val lan = LanNetworks(ctx)
+    val discovery = Discovery(ctx, scope, identity.deviceId, lan)
+    /** Extra work to do when the network changes (e.g. drop stale cloud connections). */
+    val networkListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+    private var networkJob: Job? = null
 
     private val _transfers = MutableStateFlow<List<ActiveTransfer>>(emptyList())
     val transfers: StateFlow<List<ActiveTransfer>> = _transfers
@@ -109,7 +116,41 @@ class TransferManager(
                 if (port > 0) discovery.updateAdvertisement(deviceName, profile.typeTag, port, disc)
             }
         }
-        scope.launch { while (isActive) { _server.update { it.copy(addresses = Discovery.localIpv4Addresses()) }; delay(5000) } }
+        scope.launch { while (isActive) { _server.update { it.copy(addresses = lan.localAddresses()) }; delay(5000) } }
+        // Network changes (Wi-Fi reconnect, new address, VPN on/off): refresh once things settle.
+        lan.watch { networkJob?.cancel(); networkJob = scope.launch { delay(1500); onNetworkChanged() } }
+        // A paired device seen on the network at a new address: remember it, so it stays linked without pairing
+        // again. Its identity is still checked (its key fingerprint) every time a connection is made.
+        scope.launch {
+            discovery.devices.collect { list ->
+                list.forEach { d ->
+                    val t = trust.byId(d.deviceId) ?: return@forEach
+                    if (d.via != "manual" && (t.lastHost != d.host || t.lastPort != d.port)) trust.touch(t.fingerprint, d.host, d.port, t.name)
+                }
+            }
+        }
+    }
+
+    private fun onNetworkChanged() {
+        _server.update { it.copy(addresses = lan.localAddresses()) }
+        discovery.rebind()
+        networkListeners.forEach { runCatching { it() } }
+    }
+
+    /** The freshest known address for a target: where discovery currently sees that same device. */
+    private fun freshTarget(t: Target): Target {
+        if (t.bluetooth != null) return t
+        val id = t.deviceId ?: return t
+        val seen = discovery.devices.value.firstOrNull { it.deviceId == id } ?: return t
+        return if (seen.host == t.host && seen.port == t.port) t else t.copy(host = seen.host, port = seen.port)
+    }
+
+    /** Couldn't reach a known device: ask nearby devices to announce themselves and wait briefly for it. */
+    private suspend fun rediscover(t: Target) {
+        val id = t.deviceId ?: return
+        if (t.bluetooth != null) return
+        discovery.probe()
+        withTimeoutOrNull(4000) { discovery.devices.first { list -> list.any { it.deviceId == id && it.host != t.host } } }
     }
 
     private suspend fun runServer() {
@@ -120,7 +161,7 @@ class TransferManager(
             try { ServerSocket(0) } catch (e2: IOException) { _server.value = ServerState(false, 0, "Cannot open network port: ${e2.message}"); return }
         }
         serverSocket = ss
-        _server.value = ServerState(true, ss.localPort, null, Discovery.localIpv4Addresses())
+        _server.value = ServerState(true, ss.localPort, null, lan.localAddresses())
         withContext(Dispatchers.Main) { discovery.start(deviceName, profile.typeTag, ss.localPort, settings.settings.value.discoverable) }
         while (scope.isActive && !ss.isClosed) {
             val s = try { ss.accept() } catch (e: IOException) { break }
@@ -156,12 +197,13 @@ class TransferManager(
             socket.soTimeout = 240_000 // bounded wait during pairing / approval; heartbeat takes over during transfer
         } catch (e: Exception) { Log.w(tag, "Incoming handshake failed: ${e.message}"); ch.close(); return }
         val peer = ch.peer
-        trust.touch(peer.fingerprint, remoteHost ?: "", 0, peer.name)
+        // Only remember real local-network addresses (never a VPN address); otherwise keep the last good one.
+        trust.touch(peer.fingerprint, remoteHost?.takeIf { lan.isLocal(it) } ?: "", 0, peer.name)
         var active: ActiveTransfer? = null
         TransferEngine.serve(ch, object : TransferEngine.ReceiverHost {
             override fun isTrusted(peer: PeerInfo) = trust.byFingerprint(peer.fingerprint) != null
             override suspend fun confirmPairing(peer: PeerInfo, code: String) = ask { Prompt.Pairing(peer, code, false, it) }
-            override fun onPaired(peer: PeerInfo) = remember(peer, remoteHost ?: "", 0)
+            override fun onPaired(peer: PeerInfo) = remember(peer, remoteHost?.takeIf { lan.isLocal(it) } ?: "", 0)
             override fun sink() = FileReceiveSink(receiveRoot())
 
             override suspend fun reviewOffer(peer: PeerInfo, offer: Msg.Offer, trusted: Boolean, freeBytes: Long, neededBytes: Long): String? {
@@ -279,8 +321,10 @@ class TransferManager(
             var acceptedOnce = false
             while (attempt < 4 && result == null && !control.cancelled) {
                 attempt++
+                // Always use where the device is now (its address may have changed since it was linked).
+                val tgt = freshTarget(target)
                 try {
-                    val ch = connect(target)
+                    val ch = connect(tgt)
                     val peer = ch.peer
                     t = t.copy(peerName = peer.name, peerType = peer.deviceType, status = TransferStatus.PAIRING); upsert(t)
                     val trusted = trust.byFingerprint(peer.fingerprint) != null
@@ -288,8 +332,8 @@ class TransferManager(
                     val newly = TransferEngine.negotiateTrust(ch, Purpose.TRANSFER, trusted) { p, code ->
                         if (pinnedByQr) true else ask { Prompt.Pairing(p, code, true, it) }
                     }
-                    if (newly || pinnedByQr) remember(peer, target.host, target.port)
-                    trust.touch(peer.fingerprint, target.host, target.port, peer.name)
+                    if (newly || pinnedByQr) remember(peer, tgt.host, tgt.port)
+                    trust.touch(peer.fingerprint, tgt.host, tgt.port, peer.name)
                     t = t.copy(status = if (acceptedOnce) TransferStatus.TRANSFERRING else TransferStatus.WAITING_APPROVAL); upsert(t)
                     val r = TransferEngine.send(ch, transferId, items, control, object : TransferListener {
                         override fun onProgress(p: TransferProgress) {
@@ -310,6 +354,8 @@ class TransferManager(
                 } catch (e: IOException) {
                     lastError = friendlyNetworkError(e)
                     if (!acceptedOnce && attempt >= 2) break
+                    // Not reached yet: the device may have a new address – look for it before retrying.
+                    if (!acceptedOnce) rediscover(tgt)
                 } catch (e: Exception) {
                     lastError = e.message ?: e.javaClass.simpleName; break
                 }
@@ -346,7 +392,7 @@ class TransferManager(
         }
         val s = Socket()
         // Use the home network (Wi-Fi/Ethernet) directly, not a VPN tunnel, when Android allows it.
-        lanNetworkFor(target.host)?.let { n -> runCatching { n.bindSocket(s) } }
+        lan.networkFor(target.host)?.let { n -> runCatching { n.bindSocket(s) } }
         s.tcpNoDelay = true; s.keepAlive = true
         s.sendBufferSize = 1 shl 20; s.receiveBufferSize = 1 shl 20
         s.connect(InetSocketAddress(target.host, target.port), 8000)
@@ -359,37 +405,11 @@ class TransferManager(
         return ch
     }
 
-    /**
-     * The Wi-Fi or Ethernet network (never a VPN) whose local subnet contains [host], or null.
-     * Some VPN apps route home-network traffic through their tunnel, where large transfers can stall.
-     */
-    private fun lanNetworkFor(host: String): android.net.Network? = runCatching {
-        val target = java.net.InetAddress.getByName(host) as? java.net.Inet4Address ?: return null
-        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        @Suppress("DEPRECATION")
-        cm.allNetworks.firstOrNull { n ->
-            val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
-            if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return@firstOrNull false
-            if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) return@firstOrNull false
-            cm.getLinkProperties(n)?.linkAddresses?.any { la ->
-                val a = la.address as? java.net.Inet4Address ?: return@any false
-                sameSubnet(a, target, la.prefixLength)
-            } == true
-        }
-    }.getOrNull()
-
-    private fun sameSubnet(a: java.net.Inet4Address, b: java.net.Inet4Address, prefix: Int): Boolean {
-        if (prefix !in 1..32) return false
-        val mask = if (prefix == 32) -1 else ((-1) shl (32 - prefix))
-        fun v(x: java.net.Inet4Address) = java.nio.ByteBuffer.wrap(x.address).int
-        return (v(a) and mask) == (v(b) and mask)
-    }
-
     /** Pair without sending (both devices confirm the same code). */
     fun pair(target: Target) {
         scope.launch(Dispatchers.IO) {
             try {
-                val ch = connect(target)
+                val ch = connect(freshTarget(target))
                 val trusted = trust.byFingerprint(ch.peer.fingerprint) != null
                 // A scanned QR code already proved the other device's identity (its fingerprint is in the code).
                 val newly = TransferEngine.negotiateTrust(ch, Purpose.PAIR, trusted) { p, code ->
