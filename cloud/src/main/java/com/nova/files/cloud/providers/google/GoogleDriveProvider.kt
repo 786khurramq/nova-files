@@ -224,8 +224,11 @@ class GoogleDriveProvider(
     override suspend fun rename(session: AccountSession, item: CloudFile, newName: String): CloudFile =
         patch(session, item.id, buildJsonObject { put("name", FileNames.sanitize(newName, NameTarget.CLOUD_GENERIC)) })
 
-    override suspend fun move(session: AccountSession, item: CloudFile, newParentId: String?): CloudFile =
-        patch(session, item.id, buildJsonObject {}, "addParents" to (newParentId ?: "root"), "removeParents" to item.parentId)
+    override suspend fun move(session: AccountSession, item: CloudFile, newParentId: String?): CloudFile {
+        // The current parent must be removed, or Drive would keep the file in both folders.
+        val from = item.parentId ?: metadata(session, item.id).parentId
+        return patch(session, item.id, buildJsonObject {}, "addParents" to (newParentId ?: "root"), "removeParents" to from)
+    }
 
     /** Server-side copy (files only; Drive can't copy folders). */
     override suspend fun copy(session: AccountSession, item: CloudFile, newParentId: String?, newName: String?): CloudFile {

@@ -235,6 +235,9 @@ fun CloudBrowserScreen(c: AppContainer, state: AppState, account: AccountEntity)
                 if (selected.size == 1 && adapter.canExecute(selected[0], Operation.RENAME).allowed && selected[0].extra["canRename"] != "false") item {
                     NovaButton("Rename", Icons.Rounded.Edit) { dialog = "rename" }
                 }
+                if (search == null && selected.all { adapter.canExecute(it, Operation.MOVE).allowed }) item {
+                    NovaButton("Move", Icons.Rounded.DriveFileMove) { dialog = "move" }
+                }
                 if (selected.all { adapter.canExecute(it, Operation.DELETE).allowed && it.extra["canTrash"] != "false" }) item {
                     NovaButton("Delete", Icons.Rounded.Delete, color = Spectrum.Danger) { dialog = "delete" }
                 }
@@ -305,6 +308,23 @@ fun CloudBrowserScreen(c: AppContainer, state: AppState, account: AccountEntity)
                         .onSuccess { refresh++ }.onFailure { c.transfers.toast((it as? CloudException)?.userMessage ?: "Rename failed") }
                     dialog = null
                 }
+            }
+        }
+        "move" -> CloudMoveDialog(adapter!!, { s ?: c.cloud.accounts.session(account.id) }, stack.first().second, selected, folderId, { dialog = null }) { destId, destName ->
+            dialog = null
+            val toMove = selected
+            scope.launch {
+                var failed = 0; var lastError: String? = null
+                toMove.forEach { f ->
+                    runCatching { adapter.move(s ?: c.cloud.accounts.session(account.id), f, destId) }
+                        .onFailure { failed++; lastError = (it as? CloudException)?.userMessage }
+                }
+                val moved = toMove.size - failed
+                c.transfers.toast(if (failed == 0) "Moved $moved item(s) to $destName"
+                    else "Moved $moved, $failed couldn't be moved" + (lastError?.let { " – $it" } ?: ""))
+                // Drop cached listings of both folders so neither shows stale items.
+                runCatching { c.cloud.db.items().clearFolder(account.id, destId) }
+                selection = emptySet(); refresh++
             }
         }
         "delete" -> ConfirmDialog("Delete ${selected.size} item(s) from ${pid.label}?",

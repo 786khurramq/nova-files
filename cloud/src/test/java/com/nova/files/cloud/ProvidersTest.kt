@@ -286,4 +286,23 @@ class ProvidersTest {
         server.enqueue(json("{}", 404))
         assertTrue(runCatching { drive().metadata(gSession, "nope") }.exceptionOrNull() is CloudException.NotFound)
     }
+
+    /** Moving must remove the old folder, or Drive would keep the file in both places. */
+    @Test fun driveMoveRemovesOldParentEvenWhenUnknown() = runBlocking {
+        val f = CloudFile("acc-g", ProviderId.GOOGLE_DRIVE, "B1", null, "photo.jpg", "image/jpeg", ItemKind.FILE, 10, null, null, null)
+        server.enqueue(json("""{"id":"B1","name":"photo.jpg","mimeType":"image/jpeg","parents":["ROOTID"]}"""))          // metadata lookup
+        server.enqueue(json("""{"id":"B1","name":"photo.jpg","mimeType":"image/jpeg","parents":["F9"]}"""))              // the move
+        val moved = drive().move(gSession, f, "F9")
+        assertEquals("F9", moved.parentId)
+        assertEquals("GET", server.takeRequest().method)
+        val patch = server.takeRequest()
+        assertEquals("PATCH", patch.method)
+        assertEquals("F9", patch.requestUrl!!.queryParameter("addParents"))
+        assertEquals("ROOTID", patch.requestUrl!!.queryParameter("removeParents"))
+        // Known parent: no extra lookup; moving to the top level uses "root".
+        server.enqueue(json("""{"id":"B1","name":"photo.jpg","mimeType":"image/jpeg","parents":["ROOTID"]}"""))
+        drive().move(gSession, f.copy(parentId = "F9"), null)
+        val p2 = server.takeRequest()
+        assertEquals("PATCH", p2.method); assertEquals("root", p2.requestUrl!!.queryParameter("addParents")); assertEquals("F9", p2.requestUrl!!.queryParameter("removeParents"))
+    }
 }
