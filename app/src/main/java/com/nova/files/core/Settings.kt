@@ -34,6 +34,14 @@ data class AppSettings(
     val gridView: Boolean = false,
     val sortBy: SortBy = SortBy.NAME,
     val sortDesc: Boolean = false,
+    /** Where cloud downloads go; blank = same as the receive location. */
+    val downloadDir: String = "",
+    /** Cleaner: files at least this big are listed as large. */
+    val largeFileMb: Int = 100,
+    /** Cleaner: downloads untouched for this many days are listed as old. */
+    val oldDownloadDays: Int = 90,
+    /** Nova Trash: items are deleted for good after this many days. */
+    val trashDays: Int = 30,
 )
 
 class SettingsRepository(private val ctx: Context, scope: CoroutineScope) {
@@ -43,6 +51,8 @@ class SettingsRepository(private val ctx: Context, scope: CoroutineScope) {
         val auto = booleanPreferencesKey("auto_accept_trusted"); val disc = booleanPreferencesKey("discoverable")
         val hidden = booleanPreferencesKey("show_hidden"); val grid = booleanPreferencesKey("grid")
         val sort = stringPreferencesKey("sort"); val desc = booleanPreferencesKey("sort_desc")
+        val dl = stringPreferencesKey("download_dir"); val large = androidx.datastore.preferences.core.intPreferencesKey("cleaner_large_mb")
+        val oldDays = androidx.datastore.preferences.core.intPreferencesKey("cleaner_old_days"); val trash = androidx.datastore.preferences.core.intPreferencesKey("trash_days")
     }
 
     private fun map(p: Preferences) = AppSettings(
@@ -56,6 +66,10 @@ class SettingsRepository(private val ctx: Context, scope: CoroutineScope) {
         gridView = p[K.grid] ?: false,
         sortBy = p[K.sort]?.let { runCatching { SortBy.valueOf(it) }.getOrNull() } ?: SortBy.NAME,
         sortDesc = p[K.desc] ?: false,
+        downloadDir = p[K.dl] ?: "",
+        largeFileMb = p[K.large] ?: 100,
+        oldDownloadDays = p[K.oldDays] ?: 90,
+        trashDays = p[K.trash] ?: 30,
     )
 
     val settings: StateFlow<AppSettings> = ctx.dataStore.data.map(::map).stateIn(scope, SharingStarted.Eagerly, AppSettings())
@@ -76,4 +90,8 @@ class SettingsRepository(private val ctx: Context, scope: CoroutineScope) {
     fun setShowHidden(b: Boolean) = edit { it[K.hidden] = b }
     fun setGrid(b: Boolean) = edit { it[K.grid] = b }
     fun setSort(s: SortBy, desc: Boolean) = edit { it[K.sort] = s.name; it[K.desc] = desc }
+    fun setDownloadDir(d: String) = edit { it[K.dl] = d }
+    fun setLargeFileMb(v: Int) = edit { it[K.large] = v }
+    fun setOldDownloadDays(v: Int) = edit { it[K.oldDays] = v }
+    fun setTrashDays(v: Int) = edit { it[K.trash] = v }
 }

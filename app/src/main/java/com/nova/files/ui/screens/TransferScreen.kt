@@ -394,13 +394,15 @@ private fun DirectConnectDialog(c: AppContainer, canScan: Boolean, onDismiss: ()
     val st by c.direct.state.collectAsStateWithLifecycle()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
-    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) c.direct.host() else c.transfers.toast("Permission is needed to host a direct connection. The other device can host instead.")
+    // Android 12 ignores a request for precise location unless approximate location is requested with it.
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res[c.direct.hostPermission()] == true) c.direct.host()
+        else c.transfers.toast("Permission is needed to host a direct connection. The other device can host instead.")
     }
     fun startHosting() {
         val perm = c.direct.hostPermission()
         if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) c.direct.host()
-        else askPermission.launch(perm)
+        else askPermission.launch(if (perm == android.Manifest.permission.ACCESS_FINE_LOCATION) arrayOf(perm, android.Manifest.permission.ACCESS_COARSE_LOCATION) else arrayOf(perm))
     }
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(28.dp), color = Nova.colors.surface) {

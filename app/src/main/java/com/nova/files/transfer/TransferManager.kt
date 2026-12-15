@@ -170,6 +170,10 @@ class TransferManager(
     }
 
     // ------------------------------------------------------------- receiving
+    /** Where cloud downloads are saved: the chosen download folder, or the receive location by default. */
+    fun downloadRoot(): File =
+        settings.settings.value.downloadDir.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { writable(it) } ?: receiveRoot()
+
     fun receiveRoot(): File {
         val custom = settings.settings.value.receiveDir
         val candidates = listOfNotNull(

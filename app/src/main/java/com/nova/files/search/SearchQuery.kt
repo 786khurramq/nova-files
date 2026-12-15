@@ -38,7 +38,7 @@ data class ParsedQuery(val terms: List<String>, val phrases: List<String>, val e
 }
 
 enum class TypeFilter(val label: String) {
-    ALL("All types"), FOLDERS("Folders"), IMAGES("Images"), VIDEOS("Videos"), AUDIO("Audio"), PDF("PDF"), DOCUMENTS("Documents");
+    ALL("All types"), FOLDERS("Folders"), IMAGES("Images"), VIDEOS("Videos"), AUDIO("Audio"), PDF("PDF"), DOCUMENTS("Documents"), APKS("APK files");
 
     /** Extensions for local filtering; null = no extension restriction. */
     fun extensions(): Set<String>? = when (this) {
@@ -48,11 +48,13 @@ enum class TypeFilter(val label: String) {
         AUDIO -> FileTypes.extensions(FileCategory.AUDIO)
         PDF -> setOf("pdf")
         DOCUMENTS -> FileTypes.extensions(FileCategory.DOCUMENT) - "pdf"
+        APKS -> FileTypes.extensions(FileCategory.APK)
     }
 
     fun cloudCategory(): SearchCategory? = when (this) {
         ALL -> null; FOLDERS -> SearchCategory.FOLDER; IMAGES -> SearchCategory.IMAGE; VIDEOS -> SearchCategory.VIDEO
         AUDIO -> SearchCategory.AUDIO; PDF -> SearchCategory.PDF; DOCUMENTS -> SearchCategory.DOCUMENT
+        APKS -> null   // cloud providers have no APK category: matched by extension (see cloudSpec)
     }
 }
 
@@ -87,7 +89,8 @@ data class SearchRequest(
     fun includes(loc: String) = location == null || location == loc
 
     fun cloudSpec(now: Long) = SearchSpec(
-        terms = query.terms, phrases = query.phrases, extensions = query.extensions,
+        terms = query.terms, phrases = query.phrases,
+        extensions = if (type == TypeFilter.APKS && query.extensions.isEmpty()) FileTypes.extensions(FileCategory.APK) else query.extensions,
         categories = setOfNotNull(type.cloudCategory()), modifiedAfter = date.after(now), content = content,
     )
 

@@ -191,7 +191,7 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
     }
 
     fun downloadCloud(cf: CloudFile, export: ExportFormat?) = scope.launch {
-        val dest = c.transfers.receiveRoot()
+        val dest = c.transfers.downloadRoot()
         val name = if (export != null) "${cf.name}.${export.extension}" else cf.name
         c.cloud.queue.enqueue(TransferKind.COPY, Endpoint.Cloud(cf.accountId, cf.providerId.name, fileId = cf.id, revision = cf.revision, exportMime = export?.mimeType),
             Endpoint.Local(dest.path), name, if (export == null) cf.size else null, ConflictPolicy.KEEP_BOTH, resumable = export == null)

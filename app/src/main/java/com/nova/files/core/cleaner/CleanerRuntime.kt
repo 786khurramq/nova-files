@@ -16,7 +16,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Cleaner state that survives switching tabs. Scans run in the app scope and can be cancelled. */
-class CleanerRuntime(private val ctx: Context, private val scope: CoroutineScope) {
+class CleanerRuntime(private val ctx: Context, private val scope: CoroutineScope, private val settings: com.nova.files.core.SettingsRepository) {
+    private val trashMaxAge get() = settings.settings.value.trashDays.coerceAtLeast(1) * 24L * 3600 * 1000
     data class State(
         val root: File? = null,
         val scanning: Boolean = false,
@@ -41,15 +42,26 @@ class CleanerRuntime(private val ctx: Context, private val scope: CoroutineScope
 
     fun trashFor(root: File) = Trash(root)
 
-    fun refreshTrash(root: File) = scope.launch(Dispatchers.IO) { _state.update { it.copy(trash = Trash(root).batches()) } }
+    fun refreshTrash(root: File) = scope.launch(Dispatchers.IO) { runCatching { Trash(root).purgeOld(trashMaxAge) }; _state.update { it.copy(trash = Trash(root).batches()) } }
+
+    /** Nova Trash on every drive (for Settings): total items and bytes. */
+    suspend fun trashTotals(roots: List<File>): Pair<Int, Long> = withContext(Dispatchers.IO) {
+        roots.flatMap { Trash(it).batches() }.let { b -> b.sumOf { it.items.size } to b.sumOf { it.bytes } }
+    }
+    suspend fun emptyAllTrash(roots: List<File>) = withContext(Dispatchers.IO) {
+        roots.forEach { Trash(it).emptyAll() }
+        _state.update { it.copy(trash = emptyList(), lastCleanup = null) }
+    }
 
     fun scan(root: File) {
         job?.cancel()
         job = scope.launch(Dispatchers.IO) {
-            val trash = Trash(root); runCatching { trash.purgeOld() }
+            val trash = Trash(root); runCatching { trash.purgeOld(trashMaxAge) }
+            val prefs = settings.settings.value
             _state.value = State(root = root, scanning = true, trash = trash.batches())
             val rep = runCatching {
-                StorageScanner().scan(root, ownCaches, isActive = { isActive }) { p -> _state.update { it.copy(files = p.files, where = p.where) } }
+                StorageScanner(largeMin = prefs.largeFileMb.coerceAtLeast(1) * 1024L * 1024, oldDownloadMs = prefs.oldDownloadDays.coerceAtLeast(1) * 24L * 3600 * 1000)
+                    .scan(root, ownCaches, isActive = { isActive }) { p -> _state.update { it.copy(files = p.files, where = p.where) } }
             }.getOrNull()
             _state.update { it.copy(scanning = false, report = if (isActive) rep else null) }
         }

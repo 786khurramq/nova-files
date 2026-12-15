@@ -13,8 +13,8 @@ enum class CleanGroup(val title: String, val safe: Boolean, val explain: String)
     EMPTY_FOLDERS("Empty folders", true, "Folders with nothing inside (standard folders like Download or DCIM are never listed)."),
     NOVA_CACHE("Nova Files cache", true, "Nova Files' own thumbnails and temporary files. Rebuilt automatically."),
     DUPLICATES("Duplicate files", false, "Exact copies (identical contents, checked with SHA-256). The oldest copy in each set is kept unless you choose otherwise."),
-    LARGE_FILES("Large files", false, "Files of 100 MB or more. Personal files – review before removing."),
-    OLD_DOWNLOADS("Old downloads", false, "Files in Download not changed for 90 days or more."),
+    LARGE_FILES("Large files", false, "Files of {large} or more. Personal files – review before removing."),
+    OLD_DOWNLOADS("Old downloads", false, "Files in Download not changed for {days} days or more."),
     APK_FILES("App installation files", false, "APK files you downloaded or received. Installed apps keep working without them – but keep any you use as backups."),
     SIMILAR_PHOTOS("Similar photos", false, "Photos that look nearly the same (bursts, retakes). Nothing is selected for you."),
 }

@@ -28,6 +28,8 @@ import com.nova.files.ui.components.*
 import com.nova.files.ui.theme.Nova
 import com.nova.files.ui.theme.Spectrum
 import java.io.File
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.verticalScroll
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -48,6 +50,15 @@ fun SettingsScreen(c: AppContainer, state: AppState, activity: Activity) {
     val installOk = remember(tick) { activity.packageManager.canRequestPackageInstalls() }
 
     fun launch(i: Intent): Boolean = runCatching { activity.startActivity(i); true }.getOrDefault(false)
+    val scope = rememberCoroutineScope()
+    val volumes = remember(tick) { c.files.volumes() }
+    val accounts by c.cloud.accounts.observe().collectAsStateWithLifecycle(emptyList())
+    val apkPrefs = remember { activity.getSharedPreferences("nova_apk", 0) }
+    var apkDest by remember { mutableStateOf(apkPrefs.getString("dest", null)) }
+    var trash by remember { mutableStateOf<Pair<Int, Long>?>(null) }
+    LaunchedEffect(tick) { trash = c.cleaner.trashTotals(volumes.map { it.path }) }
+    var dlPicker by remember { mutableStateOf(false) }
+    var emptyTrash by remember { mutableStateOf(false) }
 
     LazyColumn(contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SectionTitle("Appearance") }
@@ -95,6 +106,55 @@ fun SettingsScreen(c: AppContainer, state: AppState, activity: Activity) {
             }
         }
 
+        item { SectionTitle("Files") }
+        item { ToggleRow(Icons.Rounded.VisibilityOff, "Show hidden files", "Files and folders whose names start with a dot", s.showHidden) { c.settings.setShowHidden(it) } }
+        item { ToggleRow(Icons.Rounded.GridView, "Grid view", "Show folders as a grid of thumbnails instead of a list", s.gridView) { c.settings.setGrid(it) } }
+        item {
+            ChoiceCard(Icons.Rounded.Sort, "Sort files by", com.nova.files.core.SortBy.entries.map { it.label }, s.sortBy.ordinal) { c.settings.setSort(com.nova.files.core.SortBy.entries[it], s.sortDesc) }
+        }
+        item { ToggleRow(Icons.Rounded.SwapVert, "Reverse order", "Newest, largest or Z–A first", s.sortDesc) { c.settings.setSort(s.sortBy, it) } }
+
+        item { SectionTitle("Cloud") }
+        item {
+            SettingRow(Icons.Rounded.Cloud, "Cloud accounts", if (accounts.isEmpty()) "None connected" else accounts.joinToString { it.displayName } +
+                accounts.count { it.authStatus != com.nova.files.cloud.db.AuthStatus.OK }.let { if (it > 0) " · $it need reconnecting" else "" }) {
+                state.showSettings = false; state.tab = com.nova.files.ui.Tab.CLOUD
+            }
+        }
+        item {
+            SettingRow(Icons.Rounded.Download, "Cloud download location", c.transfers.downloadRoot().path + if (s.downloadDir.isBlank()) "  (same as receive location)" else "") { dlPicker = true }
+        }
+        item { Muted("Uploads ask which account and folder each time, so nothing goes to the wrong account.", maxLines = 2) }
+
+        item { SectionTitle("Cleaner & Nova Trash") }
+        item { ChoiceCard(Icons.Rounded.SdStorage, "Large files start at", listOf("50 MB", "100 MB", "250 MB", "500 MB", "1 GB"), listOf(50, 100, 250, 500, 1024).indexOf(s.largeFileMb)) {
+            c.settings.setLargeFileMb(listOf(50, 100, 250, 500, 1024)[it]) } }
+        item { ChoiceCard(Icons.Rounded.Download, "Downloads count as old after", listOf("30 days", "60 days", "90 days", "180 days", "1 year"), listOf(30, 60, 90, 180, 365).indexOf(s.oldDownloadDays)) {
+            c.settings.setOldDownloadDays(listOf(30, 60, 90, 180, 365)[it]) } }
+        item { ChoiceCard(Icons.Rounded.AutoDelete, "Empty Nova Trash after", listOf("7 days", "30 days", "60 days", "90 days"), listOf(7, 30, 60, 90).indexOf(s.trashDays)) {
+            c.settings.setTrashDays(listOf(7, 30, 60, 90)[it]) } }
+        item {
+            NovaCard(padding = PaddingValues(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Delete, null, tint = Nova.colors.accent); Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Nova Trash", style = MaterialTheme.typography.titleSmall)
+                        Muted(trash?.let { (n, b) -> if (n == 0) "Empty" else "$n item(s) · ${com.nova.files.core.fmtSize(b)} – restore them in Cleaner" } ?: "Checking…")
+                    }
+                    if ((trash?.first ?: 0) > 0) NovaButton("Empty", Icons.Rounded.DeleteForever, color = Spectrum.Danger) { emptyTrash = true }
+                }
+            }
+        }
+
+        item { SectionTitle("APK manager") }
+        if (volumes.isNotEmpty()) item {
+            val cur = volumes.firstOrNull { it.path.absolutePath == apkDest } ?: volumes.first()
+            ChoiceCard(Icons.Rounded.Backup, "Save APK backups to", volumes.map { it.label }, volumes.indexOf(cur)) {
+                apkDest = volumes[it].path.absolutePath; apkPrefs.edit().putString("dest", apkDest).apply()
+            }
+        }
+        item { Muted("Backups go into “Nova Files/APK Backups” on the chosen drive.", maxLines = 2) }
+
         item { SectionTitle("Permissions & device") }
         item { StatusRow(Icons.Rounded.FolderShared, "All files access", filesOk, if (filesOk) "Granted" else "Needed to manage all folders") {
             if (!c.files.requestAllFilesAccess(activity)) permDialog = true } }
@@ -119,6 +179,32 @@ fun SettingsScreen(c: AppContainer, state: AppState, activity: Activity) {
         item { Spacer(Modifier.height(40.dp)) }
     }
 
+    if (dlPicker) {
+        val ext = android.os.Environment.getExternalStorageDirectory()
+        val options = listOf<Pair<String, String>>("Same as receive location" to "",
+            "Download" to File(ext, "Download").path, "Download/NovaFiles" to File(ext, "Download/NovaFiles").path,
+            "Documents" to File(ext, "Documents").path, "Movies" to File(ext, "Movies").path, "Pictures" to File(ext, "Pictures").path) +
+            volumes.filter { it.removable }.map { "${it.label} › NovaFiles" to File(it.path, "NovaFiles").path }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { dlPicker = false }) {
+            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = Nova.colors.surface) {
+                Column(Modifier.padding(24.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Cloud download location", style = MaterialTheme.typography.titleLarge)
+                    options.forEach { (label, path) ->
+                        NovaButton(label, if (s.downloadDir == path) Icons.Rounded.Check else null, Modifier.fillMaxWidth(), primary = s.downloadDir == path) {
+                            if (path.isNotEmpty()) File(path).mkdirs()
+                            if (path.isNotEmpty() && !File(path).canWrite()) c.transfers.toast("Can't write to $label – choose another folder")
+                            else { c.settings.setDownloadDir(path); dlPicker = false }
+                        }
+                    }
+                    NovaButton("Cancel", null, Modifier.fillMaxWidth()) { dlPicker = false }
+                }
+            }
+        }
+    }
+    if (emptyTrash) ConfirmDialog("Empty Nova Trash?", "Everything the Cleaner moved to Nova Trash, on every drive, is deleted for good. This can't be undone.", "Delete", { emptyTrash = false }) {
+        emptyTrash = false
+        scope.launch { c.cleaner.emptyAllTrash(volumes.map { it.path }); trash = 0 to 0L; c.transfers.toast("Nova Trash emptied") }
+    }
     if (editName) TextInputDialog("Device name", "Shown to other devices", c.transfers.deviceName, "Save", { editName = false }) { c.settings.setDeviceName(it); editName = false }
     if (permDialog) ConfirmDialog("All files access", "No settings screen for this permission on this device. Grant it from a computer:\n\n${c.files.adbGrantCommand}", "OK", { permDialog = false }) { permDialog = false }
 }
@@ -141,6 +227,21 @@ private fun ToggleRow(icon: androidx.compose.ui.graphics.vector.ImageVector, tit
             Icon(icon, null, tint = Nova.colors.accent); Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleSmall); Muted(sub) }
             Switch(value, null, colors = SwitchDefaults.colors(checkedTrackColor = Nova.colors.accent))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChoiceCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    NovaCard(padding = PaddingValues(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Nova.colors.accent); Spacer(Modifier.width(14.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall)
+        }
+        Spacer(Modifier.height(10.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEachIndexed { i, o -> NovaButton(o, if (i == selected) Icons.Rounded.Check else null, primary = i == selected) { onPick(i) } }
         }
     }
 }

@@ -40,6 +40,12 @@ class SearchTest {
         assertTrue(ok("x.pdf", r = SearchRequest("", type = TypeFilter.PDF)))
         assertFalse(ok("x.docx", r = SearchRequest("", type = TypeFilter.PDF)))
         assertTrue(ok("x.docx", r = SearchRequest("", type = TypeFilter.DOCUMENTS)))
+        // APK files: local match by extension, and cloud searches ask for APK extensions instead of a category.
+        val apks = SearchRequest("game", type = TypeFilter.APKS)
+        assertTrue(ok("game_1.2(5).apks", r = apks)); assertTrue(ok("Game.apk", r = apks)); assertFalse(ok("game.zip", r = apks))
+        assertTrue(apks.cloudSpec(now).extensions.containsAll(setOf("apk", "apks", "xapk")))
+        assertTrue(apks.cloudSpec(now).categories.isEmpty())
+        assertEquals(setOf("pdf"), SearchRequest(".pdf", type = TypeFilter.APKS).cloudSpec(now).extensions)
         assertTrue(ok("big.mkv", size = 2L shl 30, r = SearchRequest("", size = SizeFilter.HUGE)))
         assertFalse(ok("small.mkv", size = 10, r = SearchRequest("", size = SizeFilter.HUGE)))
         assertFalse(ok("old.txt", mod = now - 40 * day, r = SearchRequest("", date = DateFilter.MONTH)))

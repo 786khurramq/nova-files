@@ -40,6 +40,7 @@ import java.util.Date
 fun CleanerScreen(c: AppContainer, state: AppState, activity: Activity) {
     val cl = c.cleaner
     val s by cl.state.collectAsStateWithLifecycle()
+    val days = c.settings.settings.collectAsStateWithLifecycle().value.trashDays
     val scope = rememberCoroutineScope()
     var access by remember { mutableStateOf(c.files.hasAllFilesAccess()) }
     var volumes by remember { mutableStateOf<List<StorageVolumeInfo>>(emptyList()) }
@@ -128,7 +129,7 @@ fun CleanerScreen(c: AppContainer, state: AppState, activity: Activity) {
                 Text("Free up space safely", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
                 Muted("A scan finds junk files, empty folders, exact duplicates, large files, old downloads and app installation files, and shows what fills your storage.\n\n" +
-                    "Nothing is removed until you choose it and confirm. Removed items go to Nova Trash, where you can restore them for 30 days.", maxLines = 8)
+                    "Nothing is removed until you choose it and confirm. Removed items go to Nova Trash, where you can restore them for ${days} days.", maxLines = 8)
                 Spacer(Modifier.height(12.dp))
                 if (root != null) NovaButton("Scan now", Icons.Rounded.Search, primary = true, color = Spectrum.Cleaner) { cl.scan(root) }
             }
@@ -234,7 +235,7 @@ fun CleanerScreen(c: AppContainer, state: AppState, activity: Activity) {
             item {
                 SectionTitle("Nova Trash", trailing = { NovaButton("Empty", Icons.Rounded.DeleteForever, color = Spectrum.Danger) { confirmEmpty = "all" } })
             }
-            item { Muted("${s.trash.sumOf { it.items.size }} item(s) · ${fmtSize(s.trash.sumOf { it.bytes })}. Removed for good after 30 days.") }
+            item { Muted("${s.trash.sumOf { it.items.size }} item(s) · ${fmtSize(s.trash.sumOf { it.bytes })}. Removed for good after ${days} days.") }
             items(s.trash, key = { it.id }) { b ->
                 NovaCard(padding = PaddingValues(14.dp)) {
                     Text("${b.items.size} item(s) · ${fmtSize(b.bytes)}", style = MaterialTheme.typography.titleSmall)
@@ -255,7 +256,7 @@ fun CleanerScreen(c: AppContainer, state: AppState, activity: Activity) {
         val files = CleanGroup.entries.filter { it.safe }.flatMap { report.defaultSelection(it) }
         ConfirmDialog("Clean safe items?",
             "${files.size} item(s), ${fmtSize(report.safeBytes)}: junk files, empty folders and Nova Files' own cache.\n\n" +
-                "Junk files and empty folders move to Nova Trash (restorable for 30 days). Nova Files' cache is cleared and rebuilt automatically. Your photos, videos and documents are not included.",
+                "Junk files and empty folders move to Nova Trash (restorable for ${days} days). Nova Files' cache is cleared and rebuilt automatically. Your photos, videos and documents are not included.",
             "Clean", { confirmSafe = false }) { confirmSafe = false; cleanNow(null, files) }
     }
     confirmEmpty?.let { id ->
@@ -337,6 +338,7 @@ private fun GroupDetail(c: AppContainer, state: AppState, r: ScanReport, g: Clea
     val sets = g == CleanGroup.DUPLICATES || g == CleanGroup.SIMILAR_PHOTOS
     val selBytes = list.filter { it.file in sel }.sumOf { it.size }
     val (icon, color) = groupIcon(g)
+    val days = c.settings.settings.collectAsStateWithLifecycle().value.trashDays
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -350,7 +352,8 @@ private fun GroupDetail(c: AppContainer, state: AppState, r: ScanReport, g: Clea
             }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { Muted(g.explain, maxLines = 4) }
+            item { val st by c.settings.settings.collectAsStateWithLifecycle()
+                Muted(g.explain.replace("{large}", fmtSize(st.largeFileMb * 1024L * 1024)).replace("{days}", st.oldDownloadDays.toString()), maxLines = 4) }
             item {
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -387,7 +390,7 @@ private fun GroupDetail(c: AppContainer, state: AppState, r: ScanReport, g: Clea
     if (confirm) ConfirmDialog(
         if (g == CleanGroup.NOVA_CACHE) "Clear Nova Files' cache?" else "Move ${sel.size} item(s) to Nova Trash?",
         if (g == CleanGroup.NOVA_CACHE) "Thumbnails are rebuilt automatically when needed."
-        else "${fmtSize(selBytes)} will be moved to Nova Trash on this drive. You can restore them from the Cleaner for 30 days; after that they're deleted for good.",
+        else "${fmtSize(selBytes)} will be moved to Nova Trash on this drive. You can restore them from the Cleaner for ${days} days; after that they're deleted for good.",
         if (g == CleanGroup.NOVA_CACHE) "Clear" else "Move to Trash", { confirm = false }) {
         confirm = false; onClean(list.filter { it.file in sel }.map { it.file })
     }

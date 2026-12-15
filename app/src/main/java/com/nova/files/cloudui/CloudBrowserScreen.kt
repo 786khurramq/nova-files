@@ -138,7 +138,7 @@ fun CloudBrowserScreen(c: AppContainer, state: AppState, account: AccountEntity)
     }
 
     fun download(files: List<CloudFile>, export: ExportFormat? = null) = scope.launch {
-        val dest = c.transfers.receiveRoot()
+        val dest = c.transfers.downloadRoot()
         var n = 0
         files.forEach { f ->
             val cap = adapter?.canExecute(f, Operation.DOWNLOAD)
