@@ -99,6 +99,7 @@ fun ApkScreen(c: AppContainer, state: AppState, activity: Activity) {
         if (failed == 0) c.transfers.toast("Saved ${out.size} backup${if (out.size == 1) "" else "s"} to ${backupDir.path.substringAfter("/0/")}")
         return out
     }
+    fun share(fs: List<File>) { if (fs.isNotEmpty()) c.files.share(fs)?.let { c.transfers.toast(it) } }
     fun send(fs: List<File>) { if (fs.isNotEmpty()) state.pendingSend = PendingSend(FileSendItem.expand(fs), fs.map { it.path }, if (fs.size == 1) fs[0].name else "${fs.size} APK backups") }
 
     val backedUp = remember(files) { files.orEmpty().filter { it.file.absolutePath.startsWith(backupDir.absolutePath) && it.pkg != null }.groupBy { it.pkg!! }.mapValues { e -> e.value.maxOf { it.versionCode } } }
@@ -162,6 +163,7 @@ fun ApkScreen(c: AppContainer, state: AppState, activity: Activity) {
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         NovaButton("Back up ${sel.size}", Icons.Rounded.Backup, primary = true, color = Spectrum.Apps, enabled = busy == null) { scope.launch { backupAll(sel); selected = emptySet() } }
+                        NovaButton("Share", Icons.Rounded.Share, enabled = busy == null) { scope.launch { share(backupAll(sel)); selected = emptySet() } }
                         NovaButton("Send to device", Icons.Rounded.Send, enabled = busy == null) { scope.launch { send(backupAll(sel)); selected = emptySet() } }
                         NovaButton("Upload to cloud", Icons.Rounded.CloudUpload, enabled = busy == null) { scope.launch { upload = backupAll(sel); selected = emptySet() } }
                         NovaButton("Select all shown", Icons.Rounded.DoneAll) { selected = selected + shown.map { it.pkg } }
@@ -223,6 +225,7 @@ fun ApkScreen(c: AppContainer, state: AppState, activity: Activity) {
     openApp?.let { a ->
         AppDialog(c, a, backedUp[a.pkg], busy == null, onDismiss = { openApp = null },
             onBackup = { openApp = null; scope.launch { backupAll(listOf(a)) } },
+            onShare = { openApp = null; scope.launch { share(backupAll(listOf(a))) } },
             onSend = { openApp = null; scope.launch { send(backupAll(listOf(a))) } },
             onUpload = { openApp = null; scope.launch { upload = backupAll(listOf(a)) } },
             onInfo = { openApp = null; runCatching { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}"))) } })
@@ -237,6 +240,7 @@ fun ApkScreen(c: AppContainer, state: AppState, activity: Activity) {
                     runCatching { c.installer.install(f) }.onFailure { c.transfers.toast("${f.label}: couldn't start installing – ${it.message}") }
                 }
             },
+            onShare = { openFile = null; share(listOf(f.file)) },
             onSend = { openFile = null; send(listOf(f.file)) },
             onUpload = { openFile = null; upload = listOf(f.file) },
             onDelete = { openFile = null; deleting = f })
@@ -293,7 +297,7 @@ private fun SheetDialog(onDismiss: () -> Unit, content: @Composable ColumnScope.
 
 @Composable
 private fun AppDialog(c: AppContainer, a: InstalledApp, backedUpCode: Long?, enabled: Boolean, onDismiss: () -> Unit,
-                      onBackup: () -> Unit, onSend: () -> Unit, onUpload: () -> Unit, onInfo: () -> Unit) = SheetDialog(onDismiss) {
+                      onBackup: () -> Unit, onShare: () -> Unit, onSend: () -> Unit, onUpload: () -> Unit, onInfo: () -> Unit) = SheetDialog(onDismiss) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         AppIcon(c.apks.icon(a.pkg), 52.dp)
         Spacer(Modifier.width(14.dp))
@@ -305,6 +309,7 @@ private fun AppDialog(c: AppContainer, a: InstalledApp, backedUpCode: Long?, ena
         (if (a.system) "\nSystem app" else "") +
         when { backedUpCode == null -> "\nNot backed up yet"; backedUpCode >= a.versionCode -> "\nThis version is backed up"; else -> "\nOnly an older version is backed up" }, maxLines = 8)
     NovaButton("Back up", Icons.Rounded.Backup, Modifier.fillMaxWidth(), primary = true, color = Spectrum.Apps, enabled = enabled, onClick = onBackup)
+    NovaButton("Share", Icons.Rounded.Share, Modifier.fillMaxWidth(), enabled = enabled, onClick = onShare)
     NovaButton("Send to device (MINIX, Shield…)", Icons.Rounded.Send, Modifier.fillMaxWidth(), enabled = enabled, onClick = onSend)
     NovaButton("Upload to cloud", Icons.Rounded.CloudUpload, Modifier.fillMaxWidth(), enabled = enabled, onClick = onUpload)
     NovaButton("App info", Icons.Rounded.Info, Modifier.fillMaxWidth(), onClick = onInfo)
@@ -312,7 +317,7 @@ private fun AppDialog(c: AppContainer, a: InstalledApp, backedUpCode: Long?, ena
 }
 
 @Composable
-private fun FileDialog(c: AppContainer, f: ApkFileInfo, onDismiss: () -> Unit, onInstall: () -> Unit, onSend: () -> Unit, onUpload: () -> Unit, onDelete: () -> Unit) = SheetDialog(onDismiss) {
+private fun FileDialog(c: AppContainer, f: ApkFileInfo, onDismiss: () -> Unit, onInstall: () -> Unit, onShare: () -> Unit, onSend: () -> Unit, onUpload: () -> Unit, onDelete: () -> Unit) = SheetDialog(onDismiss) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         AppIcon(c.apks.fileIcon(f.file) ?: f.pkg?.let { c.apks.icon(it) }, 52.dp)
         Spacer(Modifier.width(14.dp))
@@ -335,6 +340,7 @@ private fun FileDialog(c: AppContainer, f: ApkFileInfo, onDismiss: () -> Unit, o
     f.warnings.forEach { Text("⚠ $it", color = Spectrum.Downloads, style = MaterialTheme.typography.bodySmall) }
     if (f.installable) NovaButton(if (f.relation == ApkArchive.Relation.NEWER) "Update" else "Install", Icons.Rounded.InstallMobile, Modifier.fillMaxWidth(), primary = true, color = Spectrum.Apps, onClick = onInstall)
     if (f.installable) Muted("Android shows its own confirmation before anything is installed.", maxLines = 2)
+    NovaButton("Share", Icons.Rounded.Share, Modifier.fillMaxWidth(), onClick = onShare)
     NovaButton("Send to device", Icons.Rounded.Send, Modifier.fillMaxWidth(), onClick = onSend)
     NovaButton("Upload to cloud", Icons.Rounded.CloudUpload, Modifier.fillMaxWidth(), onClick = onUpload)
     NovaButton("Delete file", Icons.Rounded.Delete, Modifier.fillMaxWidth(), color = Spectrum.Danger, onClick = onDelete)
