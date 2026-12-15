@@ -96,8 +96,7 @@ private fun Content(c: AppContainer, state: AppState, activity: Activity) {
         Tab.FILES -> FilesScreen(c, state, activity)
         Tab.TRANSFER -> TransferScreen(c, state)
         Tab.CLEANER -> CleanerScreen(c, state, activity)
-        Tab.APKS -> ModulePendingScreen(Tab.APKS, Spectrum.Apps, "APK backup & installer",
-            listOf("Extract installed apps incl. split APK sets", "Backup to internal, USB, SD or cloud", "Install via Android PackageInstaller with your approval", "Send backups straight to MINIX or Shield"))
+        Tab.APKS -> ApkScreen(c, state, activity)
         Tab.CLOUD -> com.nova.files.cloudui.CloudScreen(c, state)
     }
 }
