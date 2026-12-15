@@ -33,6 +33,7 @@ class AppContainer(app: Application) {
     }
     val localSearch by lazy { com.nova.files.search.LocalSearch(app, files) }
     val searchHistory by lazy { com.nova.files.search.SearchHistory(app) }
+    val cleaner by lazy { com.nova.files.core.cleaner.CleanerRuntime(app, scope) }
 }
 
 class NovaApp : Application() {

@@ -95,8 +95,7 @@ private fun Content(c: AppContainer, state: AppState, activity: Activity) {
         Tab.HOME -> HomeScreen(c, state)
         Tab.FILES -> FilesScreen(c, state, activity)
         Tab.TRANSFER -> TransferScreen(c, state)
-        Tab.CLEANER -> ModulePendingScreen(Tab.CLEANER, Spectrum.Cleaner, "Storage cleaner & analyser",
-            listOf("Junk & cache scan of accessible storage", "Large files, old downloads, empty folders", "Exact duplicates (SHA-256) and similar photos", "Preview + confirmation before any deletion, trash/undo"))
+        Tab.CLEANER -> CleanerScreen(c, state, activity)
         Tab.APKS -> ModulePendingScreen(Tab.APKS, Spectrum.Apps, "APK backup & installer",
             listOf("Extract installed apps incl. split APK sets", "Backup to internal, USB, SD or cloud", "Install via Android PackageInstaller with your approval", "Send backups straight to MINIX or Shield"))
         Tab.CLOUD -> com.nova.files.cloudui.CloudScreen(c, state)
