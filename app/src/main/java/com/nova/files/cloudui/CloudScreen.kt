@@ -18,6 +18,8 @@ import com.nova.files.cloud.core.ConflictPolicy
 import com.nova.files.cloud.core.ProviderId
 import com.nova.files.cloud.db.AccountEntity
 import com.nova.files.cloud.db.AuthStatus
+import com.nova.files.cloud.db.ConnectionStatus
+import com.nova.files.cloud.accounts.StorageLevel
 import com.nova.files.cloud.db.TransferEntity
 import com.nova.files.cloud.db.TransferKind
 import com.nova.files.cloud.db.TransferState
@@ -49,9 +51,28 @@ fun CloudScreen(c: AppContainer, state: AppState) {
     var webdav by remember { mutableStateOf<Pair<Boolean, AccountEntity?>?>(null) }
     val available = c.cloud.accounts.availableProviders
 
+    var filter by remember { mutableStateOf("all") }   // all | active | history
+    var checking by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    suspend fun check(a: AccountEntity, report: Boolean) {
+        checking = checking + a.id
+        val h = c.cloud.accounts.checkHealth(a.id)
+        checking = checking - a.id
+        if (report) c.transfers.toast(when (h.kind) {
+            com.nova.files.cloud.accounts.AccountHealth.Kind.OK -> "${a.displayName} is working"
+            else -> "${a.displayName}: ${h.message ?: "couldn't check"}"
+        })
+    }
+
+    // Account health: quietly re-check signed-in accounts not checked in the last 30 minutes, one at a time.
+    LaunchedEffect(Unit) {
+        val due = c.cloud.accounts.dueForCheck(c.cloud.accounts.all())
+        for (a in due) check(a, report = false)
+    }
+
     state.cloudAccount?.let { id ->
         val acct = accounts.firstOrNull { it.id == id }
-        if (acct != null) { CloudBrowserScreen(c, state, acct); return }
+        if (acct != null) { key(acct.id) { CloudBrowserScreen(c, state, acct) }; return }
         if (accounts.isNotEmpty()) state.cloudAccount = null
     }
 
@@ -87,23 +108,23 @@ fun CloudScreen(c: AppContainer, state: AppState) {
                 }
             }
         }
+        val measured = accounts.filter { (it.quotaTotal ?: 0) > 0 }
+        if (measured.size >= 2) item {
+            val used = measured.sumOf { it.quotaUsed ?: 0 }; val total = measured.sumOf { it.quotaTotal ?: 0 }
+            NovaCard(accent = Spectrum.Cloud, padding = PaddingValues(14.dp)) {
+                Text("All cloud storage", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(8.dp))
+                GradientProgress(used.toFloat() / total)
+                Spacer(Modifier.height(4.dp))
+                Muted("${fmtSize(used)} of ${fmtSize(total)} used across ${measured.size} accounts" +
+                    if (measured.size < accounts.size) " (${accounts.size - measured.size} don't report storage)" else "", maxLines = 2)
+            }
+        }
         items(accounts, key = { it.id }) { a ->
-            AccountCard(a,
+            AccountCard(a, checking = a.id in checking,
                 onOpen = { state.cloudAccount = a.id },
                 onReconnect = { signIn(ProviderId.valueOf(a.providerId), a.id) },
-                onRefresh = {
-                    scope.launch {
-                        runCatching {
-                            val p = c.cloud.accounts.provider(ProviderId.valueOf(a.providerId))!!
-                            val s = c.cloud.accounts.session(a.id)
-                            c.cloud.accounts.updateProfile(a.id, p.profile(s))
-                            p.quota(s)?.let { q -> c.cloud.accounts.updateQuota(a.id, q.usedBytes, q.totalBytes) }
-                        }.onFailure { e ->
-                            if (e is com.nova.files.cloud.core.CloudException.AuthRequired) c.cloud.accounts.markNeedsReconnect(a.id)
-                            c.transfers.toast((e as? com.nova.files.cloud.core.CloudException)?.userMessage ?: "Couldn't refresh")
-                        }
-                    }
-                },
+                onRefresh = { scope.launch { check(a, report = true) } },
                 onRemove = { removing = a })
         }
 
@@ -113,7 +134,18 @@ fun CloudScreen(c: AppContainer, state: AppState) {
             })
         }
         if (transfers.isEmpty()) item { Muted("Transfers to and from this device appear here and survive app restarts.") }
-        items(transfers, key = { it.id }) { t ->
+        else item {
+            val active = transfers.count { !it.state.finished }; val done = transfers.size - active
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NovaButton("All (${transfers.size})", null, primary = filter == "all", color = Spectrum.Transfer) { filter = "all" }
+                NovaButton("Active ($active)", null, primary = filter == "active", color = Spectrum.Transfer) { filter = "active" }
+                NovaButton("History ($done)", Icons.Rounded.History, primary = filter == "history", color = Spectrum.Transfer) { filter = "history" }
+            }
+        }
+        val shown = when (filter) { "active" -> transfers.filter { !it.state.finished }; "history" -> transfers.filter { it.state.finished }; else -> transfers }
+        if (transfers.isNotEmpty() && shown.isEmpty()) item { Muted(if (filter == "active") "Nothing in progress." else "No finished transfers yet.") }
+        items(shown, key = { it.id }) { t ->
             TransferRow(t, live[t.id]?.bytes ?: t.bytesDone, live[t.id]?.bytesPerSecond ?: 0L, accounts,
                 onPause = { c.cloud.engine.pause(t.id) },
                 onResume = { scope.launch { c.cloud.queue.setState(t.id, TransferState.QUEUED, null); c.cloud.startQueued(ctx) } },
@@ -173,7 +205,7 @@ internal fun providerIcon(p: ProviderId): ImageVector = when (p) {
 private fun providerLabel(a: AccountEntity) = runCatching { ProviderId.valueOf(a.providerId).label }.getOrDefault(a.providerId)
 
 @Composable
-private fun AccountCard(a: AccountEntity, onOpen: () -> Unit, onReconnect: () -> Unit, onRefresh: () -> Unit, onRemove: () -> Unit) {
+private fun AccountCard(a: AccountEntity, checking: Boolean, onOpen: () -> Unit, onReconnect: () -> Unit, onRefresh: () -> Unit, onRemove: () -> Unit) {
     val p = runCatching { ProviderId.valueOf(a.providerId) }.getOrNull()
     val ok = a.authStatus == AuthStatus.OK
     NovaCard(accent = Spectrum.Cloud, onClick = if (ok) onOpen else onReconnect) {
@@ -184,7 +216,13 @@ private fun AccountCard(a: AccountEntity, onOpen: () -> Unit, onReconnect: () ->
                 Text(a.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Muted(listOfNotNull(providerLabel(a), a.email).joinToString(" · "), maxLines = 1)
             }
-            if (a.authStatus != AuthStatus.OK) Pill("Reconnect needed", Spectrum.Downloads) else Pill("Connected", Spectrum.Success)
+            when {
+                a.authStatus != AuthStatus.OK -> Pill("Reconnect needed", Spectrum.Downloads)
+                checking -> Pill("Checking…", Nova.colors.muted)
+                a.connectionStatus == ConnectionStatus.OFFLINE -> Pill("Can't reach", Spectrum.Downloads)
+                a.connectionStatus == ConnectionStatus.ERROR -> Pill("Problem", Spectrum.Danger)
+                else -> Pill("Connected", Spectrum.Success)
+            }
         }
         val total = a.quotaTotal
         if (total != null && total > 0) {
@@ -192,15 +230,22 @@ private fun AccountCard(a: AccountEntity, onOpen: () -> Unit, onReconnect: () ->
             GradientProgress((a.quotaUsed ?: 0).toFloat() / total)
             Spacer(Modifier.height(4.dp))
             Muted("${fmtSize(a.quotaUsed ?: 0)} of ${fmtSize(total)} used")
+            when (StorageLevel.of(a.quotaUsed, total)) {
+                StorageLevel.FULL -> Muted("Storage is full – uploads to this account will fail until space is freed.", maxLines = 2)
+                StorageLevel.ALMOST_FULL -> Muted("Almost full – ${fmtSize((total - (a.quotaUsed ?: 0)).coerceAtLeast(0))} left.", maxLines = 2)
+                else -> {}
+            }
         }
         a.lastSyncAt?.let { Muted("Last synced " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))) }
         if (!ok) { Spacer(Modifier.height(6.dp)); Muted("Sign-in expired or was revoked. Reconnect to continue – your transfers wait until then.", maxLines = 3) }
+        else if (!checking && a.connectionStatus == ConnectionStatus.OFFLINE) { Spacer(Modifier.height(6.dp)); Muted("Couldn't reach ${providerLabel(a)} at the last check – check your connection, then tap Refresh.", maxLines = 3) }
+        else if (!checking && a.connectionStatus == ConnectionStatus.ERROR) { Spacer(Modifier.height(6.dp)); Muted("The last check failed. Tap Refresh to try again; if it keeps failing, reconnect the account.", maxLines = 3) }
         Spacer(Modifier.height(10.dp))
         @OptIn(ExperimentalLayoutApi::class)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ok) NovaButton("Open", Icons.Rounded.FolderOpen, primary = true, color = Spectrum.Cloud, onClick = onOpen)
             else NovaButton("Reconnect", Icons.Rounded.Login, primary = true, color = Spectrum.Downloads, onClick = onReconnect)
-            if (ok) NovaButton("Refresh", Icons.Rounded.Refresh, onClick = onRefresh)
+            if (ok) NovaButton(if (checking) "Checking…" else "Refresh", Icons.Rounded.Refresh, onClick = { if (!checking) onRefresh() })
             NovaButton("Disconnect", Icons.Rounded.LinkOff, color = Spectrum.Danger, onClick = onRemove)
         }
     }

@@ -106,6 +106,8 @@ interface AccountDao {
     @Query("UPDATE cloud_accounts SET authStatus = :status WHERE id = :id") suspend fun setAuth(id: String, status: AuthStatus)
     @Query("UPDATE cloud_accounts SET quotaUsed = :used, quotaTotal = :total, lastSyncAt = :at, connectionStatus = 'ONLINE' WHERE id = :id")
     suspend fun setQuota(id: String, used: Long?, total: Long?, at: Long)
+    @Query("UPDATE cloud_accounts SET connectionStatus = :status WHERE id = :id") suspend fun setConnection(id: String, status: ConnectionStatus)
+    @Query("UPDATE cloud_accounts SET lastSyncAt = :at, connectionStatus = 'ONLINE' WHERE id = :id") suspend fun markChecked(id: String, at: Long)
     @Query("DELETE FROM cloud_accounts WHERE id = :id") suspend fun delete(id: String)
 }
 

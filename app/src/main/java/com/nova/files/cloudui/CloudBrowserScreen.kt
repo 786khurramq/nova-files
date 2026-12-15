@@ -1,5 +1,8 @@
 package com.nova.files.cloudui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -162,6 +165,31 @@ fun CloudBrowserScreen(c: AppContainer, state: AppState, account: AccountEntity)
             Column(Modifier.weight(1f)) {
                 Text(account.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Muted(listOfNotNull(pid.label, account.email).joinToString(" · "), maxLines = 1)
+            }
+            // Unified account switching: jump straight to any other connected account, any provider.
+            val all by c.cloud.accounts.observe().collectAsStateWithLifecycle(emptyList())
+            var switching by remember { mutableStateOf(false) }
+            if (all.size > 1) NovaIconButton(Icons.Rounded.SwitchAccount, "Switch account") { switching = true }
+            if (switching) androidx.compose.ui.window.Dialog(onDismissRequest = { switching = false }) {
+                Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = Nova.colors.surface) {
+                    Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Switch account", style = MaterialTheme.typography.titleLarge)
+                        all.forEach { a ->
+                            val ap = runCatching { ProviderId.valueOf(a.providerId) }.getOrNull()
+                            val status = when {
+                                a.authStatus != com.nova.files.cloud.db.AuthStatus.OK -> " (reconnect needed)"
+                                a.connectionStatus == com.nova.files.cloud.db.ConnectionStatus.OFFLINE -> " (can't reach)"
+                                else -> ""
+                            }
+                            NovaButton((if (a.id == account.id) "✓ " else "") + a.displayName + " · " + (ap?.label ?: a.providerId) + status,
+                                ap?.let { providerIcon(it) } ?: Icons.Rounded.Cloud, Modifier.fillMaxWidth(), primary = a.id == account.id, color = Spectrum.Cloud) {
+                                switching = false
+                                if (a.id != account.id) state.cloudAccount = a.id
+                            }
+                        }
+                        NovaButton("Cancel", null, Modifier.fillMaxWidth()) { switching = false }
+                    }
+                }
             }
         }
         if (pid == ProviderId.WEBDAV) Muted("Uploads to this server restart from the beginning if interrupted – WebDAV has no resumable uploads. Downloads resume.",

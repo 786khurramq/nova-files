@@ -19,6 +19,22 @@ import kotlinx.coroutines.flow.Flow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
 
+/** Outcome of an account health check. */
+data class AccountHealth(val kind: Kind, val message: String?) {
+    enum class Kind { OK, OFFLINE, RECONNECT, ERROR }
+}
+
+/** How full a cloud account is, from its reported quota. */
+enum class StorageLevel {
+    UNKNOWN, NORMAL, ALMOST_FULL, FULL;
+    companion object {
+        fun of(used: Long?, total: Long?): StorageLevel {
+            if (used == null || total == null || total <= 0) return UNKNOWN
+            return when { used >= total -> FULL; used * 10 >= total * 9 -> ALMOST_FULL; else -> NORMAL }
+        }
+    }
+}
+
 /** Result of disconnecting, so the UI can tell the user exactly what happened. */
 data class RemovalReport(val cancelledTransfers: Int, val cachedItemsRemoved: Int)
 
@@ -85,6 +101,40 @@ class AccountRepository(
     }
 
     suspend fun updateQuota(accountId: String, used: Long?, total: Long?) = db.accounts().setQuota(accountId, used, total, System.currentTimeMillis())
+
+    /**
+     * Account health check: confirms the sign-in still works and refreshes profile and storage use.
+     * Records the outcome on the account (online / can't reach / reconnect needed / problem).
+     */
+    suspend fun checkHealth(accountId: String): AccountHealth {
+        val acct = db.accounts().byId(accountId) ?: return AccountHealth(AccountHealth.Kind.ERROR, "Account not found")
+        val p = providers[runCatching { ProviderId.valueOf(acct.providerId) }.getOrNull()]
+            ?: return AccountHealth(AccountHealth.Kind.ERROR, "This provider isn't available in this version")
+        return try {
+            val s = session(accountId)
+            updateProfile(accountId, p.profile(s))
+            val q = p.quota(s)
+            if (q != null) updateQuota(accountId, q.usedBytes, q.totalBytes) else db.accounts().markChecked(accountId, System.currentTimeMillis())
+            AccountHealth(AccountHealth.Kind.OK, null)
+        } catch (e: CloudException) {
+            when (e) {
+                is CloudException.AuthRequired, is CloudException.CredentialsUnavailable -> {
+                    markNeedsReconnect(accountId); AccountHealth(AccountHealth.Kind.RECONNECT, e.userMessage)
+                }
+                is CloudException.Network, is CloudException.Server, is CloudException.RateLimited -> {
+                    db.accounts().setConnection(accountId, ConnectionStatus.OFFLINE); AccountHealth(AccountHealth.Kind.OFFLINE, e.userMessage)
+                }
+                else -> { db.accounts().setConnection(accountId, ConnectionStatus.ERROR); AccountHealth(AccountHealth.Kind.ERROR, e.userMessage) }
+            }
+        } catch (e: java.io.IOException) {
+            db.accounts().setConnection(accountId, ConnectionStatus.OFFLINE)
+            AccountHealth(AccountHealth.Kind.OFFLINE, "Network unavailable or connection dropped")
+        }
+    }
+
+    /** Accounts whose last successful check is older than [maxAgeMs] (signed-in accounts only). */
+    fun dueForCheck(accounts: List<AccountEntity>, now: Long = System.currentTimeMillis(), maxAgeMs: Long = 30 * 60_000L) =
+        accounts.filter { it.authStatus == AuthStatus.OK && (it.connectionStatus != ConnectionStatus.ONLINE || it.lastSyncAt == null || now - it.lastSyncAt >= maxAgeMs) }
 
     /**
      * Disconnects one account: cancels ITS pending transfers, deletes ITS cached metadata (cascade)
