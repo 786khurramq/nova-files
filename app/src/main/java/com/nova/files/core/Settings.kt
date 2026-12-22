@@ -40,7 +40,7 @@ data class AppSettings(
     val largeFileMb: Int = 100,
     /** Cleaner: downloads untouched for this many days are listed as old. */
     val oldDownloadDays: Int = 90,
-    /** Nova Trash: items are deleted for good after this many days. */
+    /** Nova Trash: items are deleted for good after this many days; 0 = never (emptied manually only). */
     val trashDays: Int = 30,
 )
 

@@ -131,8 +131,8 @@ fun SettingsScreen(c: AppContainer, state: AppState, activity: Activity) {
             c.settings.setLargeFileMb(listOf(50, 100, 250, 500, 1024)[it]) } }
         item { ChoiceCard(Icons.Rounded.Download, "Downloads count as old after", listOf("30 days", "60 days", "90 days", "180 days", "1 year"), listOf(30, 60, 90, 180, 365).indexOf(s.oldDownloadDays)) {
             c.settings.setOldDownloadDays(listOf(30, 60, 90, 180, 365)[it]) } }
-        item { ChoiceCard(Icons.Rounded.AutoDelete, "Empty Nova Trash after", listOf("7 days", "30 days", "60 days", "90 days"), listOf(7, 30, 60, 90).indexOf(s.trashDays)) {
-            c.settings.setTrashDays(listOf(7, 30, 60, 90)[it]) } }
+        item { ChoiceCard(Icons.Rounded.AutoDelete, "Empty Nova Trash after", listOf("7 days", "30 days", "60 days", "90 days", "Never – I'll empty it myself"), listOf(7, 30, 60, 90, 0).indexOf(s.trashDays)) {
+            c.settings.setTrashDays(listOf(7, 30, 60, 90, 0)[it]) } }
         item {
             NovaCard(padding = PaddingValues(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

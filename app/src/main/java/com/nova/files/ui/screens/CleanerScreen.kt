@@ -129,7 +129,7 @@ fun CleanerScreen(c: AppContainer, state: AppState, activity: Activity) {
                 Text("Free up space safely", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
                 Muted("A scan finds junk files, empty folders, exact duplicates, large files, old downloads and app installation files, and shows what fills your storage.\n\n" +
-                    "Nothing is removed until you choose it and confirm. Removed items go to Nova Trash, where you can restore them for ${days} days.", maxLines = 8)
+                    "Nothing is removed until you choose it and confirm. Removed items go to Nova Trash, where you can restore them ${if (days > 0) "for $days days" else "until you empty it"}.", maxLines = 8)
                 Spacer(Modifier.height(12.dp))
                 if (root != null) NovaButton("Scan now", Icons.Rounded.Search, primary = true, color = Spectrum.Cleaner) { cl.scan(root) }
             }
@@ -235,7 +235,7 @@ fun CleanerScreen(c: AppContainer, state: AppState, activity: Activity) {
             item {
                 SectionTitle("Nova Trash", trailing = { NovaButton("Empty", Icons.Rounded.DeleteForever, color = Spectrum.Danger) { confirmEmpty = "all" } })
             }
-            item { Muted("${s.trash.sumOf { it.items.size }} item(s) · ${fmtSize(s.trash.sumOf { it.bytes })}. Removed for good after ${days} days.") }
+            item { Muted("${s.trash.sumOf { it.items.size }} item(s) · ${fmtSize(s.trash.sumOf { it.bytes })}." + if (days > 0) " Removed for good after $days days." else " Kept until you empty it.") }
             items(s.trash, key = { it.id }) { b ->
                 NovaCard(padding = PaddingValues(14.dp)) {
                     Text("${b.items.size} item(s) · ${fmtSize(b.bytes)}", style = MaterialTheme.typography.titleSmall)
@@ -256,7 +256,7 @@ fun CleanerScreen(c: AppContainer, state: AppState, activity: Activity) {
         val files = CleanGroup.entries.filter { it.safe }.flatMap { report.defaultSelection(it) }
         ConfirmDialog("Clean safe items?",
             "${files.size} item(s), ${fmtSize(report.safeBytes)}: junk files, empty folders and Nova Files' own cache.\n\n" +
-                "Junk files and empty folders move to Nova Trash (restorable for ${days} days). Nova Files' cache is cleared and rebuilt automatically. Your photos, videos and documents are not included.",
+                "Junk files and empty folders move to Nova Trash (restorable ${if (days > 0) "for $days days" else "until you empty it"}). Nova Files' cache is cleared and rebuilt automatically. Your photos, videos and documents are not included.",
             "Clean", { confirmSafe = false }) { confirmSafe = false; cleanNow(null, files) }
     }
     confirmEmpty?.let { id ->
@@ -390,7 +390,7 @@ private fun GroupDetail(c: AppContainer, state: AppState, r: ScanReport, g: Clea
     if (confirm) ConfirmDialog(
         if (g == CleanGroup.NOVA_CACHE) "Clear Nova Files' cache?" else "Move ${sel.size} item(s) to Nova Trash?",
         if (g == CleanGroup.NOVA_CACHE) "Thumbnails are rebuilt automatically when needed."
-        else "${fmtSize(selBytes)} will be moved to Nova Trash on this drive. You can restore them from the Cleaner for ${days} days; after that they're deleted for good.",
+        else "${fmtSize(selBytes)} will be moved to Nova Trash on this drive. You can restore them from the Cleaner " + if (days > 0) "for $days days; after that they're deleted for good." else "until you empty Nova Trash.",
         if (g == CleanGroup.NOVA_CACHE) "Clear" else "Move to Trash", { confirm = false }) {
         confirm = false; onClean(list.filter { it.file in sel }.map { it.file })
     }

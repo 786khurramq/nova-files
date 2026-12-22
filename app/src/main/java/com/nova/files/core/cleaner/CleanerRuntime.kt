@@ -17,7 +17,8 @@ import java.io.File
 
 /** Cleaner state that survives switching tabs. Scans run in the app scope and can be cancelled. */
 class CleanerRuntime(private val ctx: Context, private val scope: CoroutineScope, private val settings: com.nova.files.core.SettingsRepository) {
-    private val trashMaxAge get() = settings.settings.value.trashDays.coerceAtLeast(1) * 24L * 3600 * 1000
+    /** null = the user empties the trash manually; nothing is removed automatically. */
+    private val trashMaxAge: Long? get() = settings.settings.value.trashDays.takeIf { it > 0 }?.let { it * 24L * 3600 * 1000 }
     data class State(
         val root: File? = null,
         val scanning: Boolean = false,
@@ -42,7 +43,7 @@ class CleanerRuntime(private val ctx: Context, private val scope: CoroutineScope
 
     fun trashFor(root: File) = Trash(root)
 
-    fun refreshTrash(root: File) = scope.launch(Dispatchers.IO) { runCatching { Trash(root).purgeOld(trashMaxAge) }; _state.update { it.copy(trash = Trash(root).batches()) } }
+    fun refreshTrash(root: File) = scope.launch(Dispatchers.IO) { trashMaxAge?.let { age -> runCatching { Trash(root).purgeOld(age) } }; _state.update { it.copy(trash = Trash(root).batches()) } }
 
     /** Nova Trash on every drive (for Settings): total items and bytes. */
     suspend fun trashTotals(roots: List<File>): Pair<Int, Long> = withContext(Dispatchers.IO) {
@@ -56,7 +57,7 @@ class CleanerRuntime(private val ctx: Context, private val scope: CoroutineScope
     fun scan(root: File) {
         job?.cancel()
         job = scope.launch(Dispatchers.IO) {
-            val trash = Trash(root); runCatching { trash.purgeOld(trashMaxAge) }
+            val trash = Trash(root); trashMaxAge?.let { age -> runCatching { trash.purgeOld(age) } }
             val prefs = settings.settings.value
             _state.value = State(root = root, scanning = true, trash = trash.batches())
             val rep = runCatching {

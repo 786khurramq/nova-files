@@ -50,7 +50,7 @@ fun RecycleBinScreen(c: AppContainer, onClose: () -> Unit) {
         entries = withContext(Dispatchers.IO) {
             c.files.volumes().flatMap { v ->
                 val t = Trash(v.path)
-                runCatching { t.purgeOld(keepDays.coerceAtLeast(1) * 24L * 3600 * 1000) }
+                if (keepDays > 0) runCatching { t.purgeOld(keepDays * 24L * 3600 * 1000) }
                 t.batches().flatMap { b -> b.items.map { BinEntry(v.path, b.id, b.created, it, t.storedFile(b.id, it)) } }
             }.sortedByDescending { it.deleted }
         }
@@ -93,7 +93,8 @@ fun RecycleBinScreen(c: AppContainer, onClose: () -> Unit) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Spectrum.Danger)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Muted("Deleted files and folders stay here for $keepDays days, then they're removed for good (change this in Settings). " +
+                Muted((if (keepDays > 0) "Deleted files and folders stay here for $keepDays days, then they're removed for good (change this in Settings). "
+                    else "Deleted files and folders stay here until you empty the bin or delete them yourself. ") +
                     "Items the Cleaner moved to Nova Trash are here too.", maxLines = 4)
             }
             if (all != null && all.isEmpty()) item { EmptyState(Icons.Rounded.DeleteOutline, "Recycle bin is empty", "Files you delete in Nova Files will wait here, so you can restore them.") }
@@ -114,7 +115,7 @@ fun RecycleBinScreen(c: AppContainer, onClose: () -> Unit) {
             items(all.orEmpty(), key = { it.key }) { e ->
                 val isSel = e.key in selected
                 val thumb by rememberThumb(c.thumbs, e.stored, e.item.isDir, e.deleted, e.item.size, 44.dp)
-                val daysLeft = (keepDays - ((System.currentTimeMillis() - e.deleted) / 86_400_000L)).coerceAtLeast(0)
+                val daysLeft = if (keepDays > 0) (keepDays - ((System.currentTimeMillis() - e.deleted) / 86_400_000L)).coerceAtLeast(0) else null
                 NovaCard(Modifier.fillMaxWidth(), selected = isSel, padding = PaddingValues(10.dp),
                     onClick = { if (selected.isNotEmpty()) selected = if (isSel) selected - e.key else selected + e.key else open = e },
                     onLongClick = { selected = if (isSel) selected - e.key else selected + e.key }) {
@@ -125,7 +126,7 @@ fun RecycleBinScreen(c: AppContainer, onClose: () -> Unit) {
                             Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                             Muted("From " + (File(e.item.original).parentFile?.relativeToOrNull(e.root)?.path?.ifEmpty { "/" } ?: File(e.item.original).parent), maxLines = 1)
                             Muted("Deleted " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.deleted)) + " " +
-                                DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(e.deleted)) + " · $daysLeft day(s) left", maxLines = 1)
+                                DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(e.deleted)) + (daysLeft?.let { " · $it day(s) left" } ?: ""), maxLines = 1)
                         }
                         Text(if (e.item.isDir) "Folder" else fmtSize(e.item.size), style = MaterialTheme.typography.labelLarge)
                         if (selected.isNotEmpty()) Icon(if (isSel) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,

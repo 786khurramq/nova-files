@@ -33,6 +33,7 @@ import java.io.File
 @Composable
 fun HomeScreen(c: AppContainer, state: AppState) {
     var volumes by remember { mutableStateOf<List<StorageVolumeInfo>>(emptyList()) }
+    var binCount by remember { mutableIntStateOf(0) }
     val nearby by c.transfers.discovery.devices.collectAsStateWithLifecycle()
     val transfers by c.transfers.transfers.collectAsStateWithLifecycle()
     val history by c.history.entries.collectAsStateWithLifecycle()
@@ -76,12 +77,20 @@ fun HomeScreen(c: AppContainer, state: AppState) {
             }
         }
 
-        item(span = { GridItemSpan(cols) }) { SectionTitle("Quick access") }
+        item(span = { GridItemSpan(cols) }) {
+            SectionTitle("Quick access")
+            LaunchedEffect(Unit) {
+                binCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    c.files.volumes().sumOf { v -> com.nova.files.core.cleaner.Trash(v.path).batches().sumOf { it.items.size } }
+                }
+            }
+        }
         val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         quick(Icons.Rounded.Upload, "Send", "To a nearby device", Spectrum.Transfer) { state.tab = Tab.FILES; c.transfers.toast("Select files, then press Send") }
         quick(Icons.Rounded.MoveToInbox, "Receive", "${nearby.size} device${if (nearby.size == 1) "" else "s"} nearby", Spectrum.Transfer) { state.tab = Tab.TRANSFER }
         quick(Icons.Rounded.Download, "Downloads", dl.path.substringAfterLast('/'), Spectrum.Downloads) { state.openFolder(dl) }
         quick(Icons.Rounded.Inbox, "Received", "Nova transfers", Spectrum.Apps) { state.openFolder(c.transfers.receiveRoot()) }
+        quick(Icons.Rounded.DeleteOutline, "Recycle bin", if (binCount == 0) "Empty" else "$binCount item(s)", Spectrum.Danger) { state.tab = Tab.FILES; state.showRecycleBin = true }
         listOf(Environment.DIRECTORY_DCIM to (Icons.Rounded.PhotoCamera to Spectrum.Photos), Environment.DIRECTORY_MOVIES to (Icons.Rounded.Movie to Spectrum.Video),
             Environment.DIRECTORY_MUSIC to (Icons.Rounded.MusicNote to Spectrum.Audio), Environment.DIRECTORY_DOCUMENTS to (Icons.Rounded.Description to Spectrum.Documents)).forEach { (d, ic) ->
             val f = Environment.getExternalStoragePublicDirectory(d)
