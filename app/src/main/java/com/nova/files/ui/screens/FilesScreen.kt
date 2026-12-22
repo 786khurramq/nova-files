@@ -296,7 +296,7 @@ private fun ListItemRow(loader: com.nova.files.thumbs.ThumbnailLoader, e: FileEn
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(e.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                Muted(listOfNotNull(thumb?.detail, if (e.isDir) "Folder" else fmtSize(e.size), DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.modified))).joinToString(" · "), maxLines = 1)
+                Muted(listOfNotNull(thumb?.detail, if (e.isDir) "Folder" else fmtSize(e.size), DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.modified)) + " " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(e.modified))).joinToString(" · "), maxLines = 1)
             }
         }
     }
