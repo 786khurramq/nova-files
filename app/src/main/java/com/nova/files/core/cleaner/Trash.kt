@@ -26,16 +26,51 @@ class Trash(private val volumeRoot: File, private val now: () -> Long = System::
         val items = ArrayList<Item>(); val moved = ArrayList<File>(); val failed = ArrayList<File>()
         files.forEachIndexed { i, f ->
             val size = if (f.isDirectory) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else f.length()
-            val target = File(bdir, i.toString())
+            // Keep the extension so the Recycle bin can show thumbnails.
+            val target = File(bdir, i.toString() + if (!f.isDirectory && f.extension.isNotEmpty()) "." + f.extension.take(12) else "")
             if (f.exists() && f.renameTo(target)) { items += Item(target.name, f.absolutePath, size, target.isDirectory); moved += f } else failed += f
         }
         if (items.isEmpty()) { bdir.deleteRecursively(); return MoveResult(moved, failed, null) }
-        // Index: first line is the time, then one line per item (original path URL-encoded, so any name is safe).
+        writeIndex(bdir, now(), items)
+        return MoveResult(moved, failed, Batch(id, now(), items))
+    }
+
+    /** Index: first line is the time, then one line per item (original path URL-encoded, so any name is safe). */
+    private fun writeIndex(bdir: File, created: Long, items: List<Item>) {
         File(bdir, INDEX).writeText(buildString {
-            append(now()).append('\n')
+            append(created).append('\n')
             items.forEach { append(it.stored).append('\t').append(it.size).append('\t').append(it.isDir).append('\t').append(URLEncoder.encode(it.original, "UTF-8")).append('\n') }
         })
-        return MoveResult(moved, failed, Batch(id, now(), items))
+    }
+
+    /** Where an item is kept while in the bin (for previews). */
+    fun storedFile(batchId: String, item: Item) = File(File(dir, batchId), item.stored)
+
+    /** Restores one item. Returns where it was put back, or null if that failed. */
+    fun restoreItem(batchId: String, stored: String): File? {
+        val b = batches().firstOrNull { it.id == batchId } ?: return null
+        val it = b.items.firstOrNull { it.stored == stored } ?: return null
+        val dest = putBack(File(File(dir, b.id), it.stored), it) ?: return null
+        val rest = b.items - it
+        if (rest.isEmpty()) File(dir, b.id).deleteRecursively() else writeIndex(File(dir, b.id), b.created, rest)
+        return dest
+    }
+
+    /** Deletes one item for good. */
+    fun deleteItem(batchId: String, stored: String): Boolean {
+        val b = batches().firstOrNull { it.id == batchId } ?: return false
+        val it = b.items.firstOrNull { it.stored == stored } ?: return false
+        val ok = File(File(dir, b.id), it.stored).deleteRecursively()
+        val rest = b.items - it
+        if (rest.isEmpty()) File(dir, b.id).deleteRecursively() else writeIndex(File(dir, b.id), b.created, rest)
+        return ok
+    }
+
+    private fun putBack(src: File, it: Item): File? {
+        var dest = File(it.original)
+        if (dest.exists()) dest = File(dest.parentFile, dest.nameWithoutExtension + " (restored)" + (if (dest.extension.isNotEmpty() && !it.isDir) "." + dest.extension else ""))
+        dest.parentFile?.mkdirs()
+        return if (src.renameTo(dest)) dest else null
     }
 
     fun batches(): List<Batch> = (dir.listFiles() ?: emptyArray()).filter { it.isDirectory }.mapNotNull { b ->
@@ -52,13 +87,7 @@ class Trash(private val volumeRoot: File, private val now: () -> Long = System::
     fun restore(batchId: String): List<File> {
         val b = batches().firstOrNull { it.id == batchId } ?: return emptyList()
         val back = ArrayList<File>()
-        for (it in b.items) {
-            val src = File(File(dir, b.id), it.stored)
-            var dest = File(it.original)
-            if (dest.exists()) dest = File(dest.parentFile, dest.nameWithoutExtension + " (restored)" + (if (dest.extension.isNotEmpty() && !it.isDir) "." + dest.extension else ""))
-            dest.parentFile?.mkdirs()
-            if (src.renameTo(dest)) back += dest
-        }
+        for (it in b.items) putBack(File(File(dir, b.id), it.stored), it)?.let { back += it }
         cleanup(b.id)
         return back
     }

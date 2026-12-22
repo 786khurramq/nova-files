@@ -78,6 +78,29 @@ class CleanerTest {
         assertEquals(1, trash.purgeOld()); assertTrue(trash.batches().isEmpty())
     }
 
+    @Test fun recycleBinSingleItemRestoreAndDelete() {
+        val r = root(); val trash = Trash(r) { now }
+        val photo = file(r, "DCIM/Camera/IMG_9.jpg", 500, seed = 1)
+        val doc = file(r, "Documents/report.pdf", 300, seed = 2)
+        val folder = File(r, "Music/Album").apply { mkdirs() }; file(r, "Music/Album/song.mp3", 200, seed = 3)
+        val b = trash.moveToTrash(listOf(photo, doc, folder)).batch!!
+        assertTrue("extension kept for previews", b.items.first { it.original == photo.absolutePath }.stored.endsWith(".jpg"))
+        assertTrue(trash.storedFile(b.id, b.items[0]).exists())
+        // Restore just the photo: the others stay in the bin.
+        val back = trash.restoreItem(b.id, b.items.first { it.original == photo.absolutePath }.stored)
+        assertEquals(photo.absolutePath, back!!.absolutePath); assertTrue(photo.exists())
+        assertEquals(2, trash.batches().single().items.size)
+        // Delete the document for good; the folder remains restorable with its contents.
+        assertTrue(trash.deleteItem(b.id, trash.batches().single().items.first { it.original == doc.absolutePath }.stored))
+        assertFalse(doc.exists())
+        val left = trash.batches().single().items.single()
+        assertEquals(folder.absolutePath, left.original)
+        assertNotNull(trash.restoreItem(b.id, left.stored))
+        assertTrue(File(folder, "song.mp3").exists())
+        assertTrue("batch folder removed once empty", trash.batches().isEmpty())
+        assertNull(trash.restoreItem(b.id, "nope"))
+    }
+
     @Test fun similarPhotoHashing() {
         val base = IntArray(72) { (it * 37) % 255 }
         val nearly = base.copyOf().also { it[5] = it[6] + 1 }            // one comparison flips

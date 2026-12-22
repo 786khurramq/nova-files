@@ -392,15 +392,15 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
         val hits = selected.values.toList()
         val cloudCount = hits.count { it.cloud != null }
         ConfirmDialog("Delete ${hits.size} item${if (hits.size == 1) "" else "s"}?",
-            (if (hits.any { it.file != null }) "Files and folders on this device will be permanently deleted. " else "") +
+            (if (hits.any { it.file != null }) "Files and folders on this device go to the Recycle bin, where you can restore them. " else "") +
                 (if (cloudCount > 0) "$cloudCount cloud item${if (cloudCount == 1) "" else "s"} will be deleted from the cloud (Google Drive moves them to its bin). " else "") +
-                "This cannot be undone on this device.",
+                "",
             "Delete", { confirmBulkDelete = false }) {
             confirmBulkDelete = false
             scope.launch {
                 val gone = HashSet<String>()
                 val local = hits.filter { it.file != null }
-                if (local.isNotEmpty()) c.files.delete(local.map { it.file!! })
+                if (local.isNotEmpty()) c.files.recycle(local.map { it.file!! })
                 local.forEach { h -> if (h.file?.exists() == false) gone += h.key }
                 for (h in hits) {
                     val cf = h.cloud ?: continue
@@ -418,13 +418,15 @@ fun SearchScreen(c: AppContainer, state: AppState, activity: Activity) {
 
     confirmDelete?.let { h ->
         val f = h.file ?: return@let
-        ConfirmDialog("Delete ${h.name}?", (if (h.isDir) "The folder and everything inside it will be permanently deleted." else "This file will be permanently deleted.") + " This cannot be undone.",
+        ConfirmDialog("Delete ${h.name}?", (if (h.isDir) "The folder and everything inside it go to the Recycle bin." else "This file goes to the Recycle bin.") + " You can restore it from there.",
             "Delete", { confirmDelete = null }) {
             confirmDelete = null
             scope.launch {
-                c.files.delete(listOf(f)).onSuccess {
-                    groups.forEach { g -> g.hits.removeAll { it.key == h.key } }
-                    c.transfers.toast("Deleted ${h.name}")
+                c.files.recycle(listOf(f)).onSuccess { r ->
+                    if (r.moved > 0) {
+                        groups.forEach { g -> g.hits.removeAll { it.key == h.key } }
+                        c.transfers.toast("Moved ${h.name} to the Recycle bin")
+                    } else c.transfers.toast("Couldn't move ${h.name} to the Recycle bin – delete it from Files instead")
                 }.onFailure { c.transfers.toast(it.message ?: "Couldn't delete") }
             }
         }

@@ -101,6 +101,16 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
         else c.files.open(e.file)?.let { c.transfers.toast(it) }
     }
 
+    // Recycle bin: how many items it holds (for its card), and the bin screen itself.
+    var binCount by remember { mutableIntStateOf(0) }
+    var notRecycled by remember { mutableStateOf<List<File>>(emptyList()) }
+    LaunchedEffect(refresh, volumes, state.showRecycleBin) {
+        binCount = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            volumes.sumOf { v -> com.nova.files.core.cleaner.Trash(v.path).batches().sumOf { it.items.size } }
+        }
+    }
+    if (state.showRecycleBin) { RecycleBinScreen(c) { state.showRecycleBin = false; refresh++ }; return }
+
     Column(Modifier.fillMaxSize()) {
         if (!hasAccess) PermissionBanner {
             if (!c.files.requestAllFilesAccess(activity)) dialog = "perm"
@@ -113,6 +123,15 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
                         Icon(Icons.Rounded.Cloud, null, tint = Spectrum.Cloud)
                         Spacer(Modifier.width(8.dp))
                         Column { Text("Cloud", style = MaterialTheme.typography.labelLarge, maxLines = 1); Muted("Accounts & transfers") }
+                    }
+                }
+            }
+            item(key = "bin") {
+                NovaCard(onClick = { state.showRecycleBin = true }, padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), shape = RoundedCornerShape(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.DeleteOutline, null, tint = Nova.colors.muted)
+                        Spacer(Modifier.width(8.dp))
+                        Column { Text("Recycle bin", style = MaterialTheme.typography.labelLarge, maxLines = 1); Muted(if (binCount == 0) "Empty" else "$binCount item(s)") }
                     }
                 }
             }
@@ -237,9 +256,23 @@ fun FilesScreen(c: AppContainer, state: AppState, activity: Activity) {
             }
         }
         "delete" -> ConfirmDialog("Delete ${selectedFiles.size} item(s)?",
-            "This permanently deletes:\n" + selectedFiles.take(5).joinToString("\n") { "• " + it.name } + (if (selectedFiles.size > 5) "\n…and ${selectedFiles.size - 5} more" else "") +
-                "\n\nFolders are deleted with everything inside. This cannot be undone.", "Delete", { dialog = null }) {
-            scope.launch { c.files.delete(selectedFiles.map { it.file }).onSuccess { c.transfers.toast("Deleted $it item(s)") }.onFailure { c.transfers.toast(it.message ?: "Failed") }; selection = emptySet(); refresh++; dialog = null }
+            "These go to the Recycle bin, where you can restore them:\n" + selectedFiles.take(5).joinToString("\n") { "• " + it.name } + (if (selectedFiles.size > 5) "\n…and ${selectedFiles.size - 5} more" else "") +
+                "\n\nFolders go with everything inside.", "Delete", { dialog = null }) {
+            scope.launch {
+                c.files.recycle(selectedFiles.map { it.file }).onSuccess { r ->
+                    if (r.moved > 0) c.transfers.toast("Moved ${r.moved} item(s) to the Recycle bin")
+                    if (r.notMoved.isNotEmpty()) { notRecycled = r.notMoved; dialog = "permdelete" }
+                }.onFailure { c.transfers.toast(it.message ?: "Failed") }
+                selection = emptySet(); refresh++
+                if (dialog == "delete") dialog = null
+            }
+        }
+        "permdelete" -> ConfirmDialog("Delete ${notRecycled.size} item(s) permanently?",
+            "These couldn't be moved to the Recycle bin (for example, they're on a drive Nova Files can't use for it):\n" +
+                notRecycled.take(5).joinToString("\n") { "• " + it.name } + (if (notRecycled.size > 5) "\n…and ${notRecycled.size - 5} more" else "") +
+                "\n\nDelete them permanently instead? This can't be undone.", "Delete", { dialog = null; notRecycled = emptyList() }) {
+            val list = notRecycled; dialog = null; notRecycled = emptyList()
+            scope.launch { c.files.delete(list).onSuccess { c.transfers.toast("Deleted $it item(s) permanently") }.onFailure { c.transfers.toast(it.message ?: "Failed") }; refresh++ }
         }
         "upload" -> com.nova.files.cloudui.UploadToCloudDialog(c, state, selectedFiles.map { it.file }) { dialog = null; selection = emptySet(); selectMode = false }
         "sort" -> SortDialog(settings.sortBy, settings.sortDesc, { dialog = null }) { s, d -> c.settings.setSort(s, d); dialog = null }

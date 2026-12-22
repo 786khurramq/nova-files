@@ -246,9 +246,14 @@ fun ApkScreen(c: AppContainer, state: AppState, activity: Activity) {
             onDelete = { openFile = null; deleting = f })
     }
     deleting?.let { f ->
-        ConfirmDialog("Delete ${f.file.name}?", "The APK file is deleted from this device. Installed apps are not affected.", "Delete", { deleting = null }) {
+        ConfirmDialog("Delete ${f.file.name}?", "The APK file goes to the Recycle bin, where you can restore it. Installed apps are not affected.", "Delete", { deleting = null }) {
             deleting = null
-            scope.launch { c.files.delete(listOf(f.file)).onSuccess { c.transfers.toast("Deleted ${f.file.name}") }; reloadFiles() }
+            scope.launch {
+                c.files.recycle(listOf(f.file)).onSuccess { r ->
+                    c.transfers.toast(if (r.moved > 0) "Moved ${f.file.name} to the Recycle bin" else "Couldn't move ${f.file.name} to the Recycle bin – delete it from Files instead")
+                }
+                reloadFiles()
+            }
         }
     }
     upload?.let { fs -> if (fs.isEmpty()) upload = null else com.nova.files.cloudui.UploadToCloudDialog(c, state, fs) { upload = null } }

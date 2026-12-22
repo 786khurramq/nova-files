@@ -190,6 +190,31 @@ class FileRepository(private val ctx: Context) {
         }
     }
 
+    data class RecycleResult(val moved: Int, val notMoved: List<File>)
+
+    /**
+     * Recycle bin: moves items into the hidden bin folder on their own drive (instant, nothing is copied),
+     * where they can be restored until it is emptied. Items already in the bin are deleted for good.
+     * Items that can't be moved (e.g. not on a known drive) are returned untouched in [RecycleResult.notMoved].
+     */
+    suspend fun recycle(files: List<File>): Result<RecycleResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val roots = volumes().map { it.path }.sortedByDescending { it.absolutePath.length }
+            var moved = 0; val notMoved = ArrayList<File>()
+            fun rootOf(f: File) = roots.firstOrNull { f.absolutePath.startsWith(it.absolutePath.trimEnd('/') + "/") }
+            val (inBin, rest) = files.partition { f -> rootOf(f)?.let { f.absolutePath.startsWith(File(it, com.nova.files.core.cleaner.Trash.DIR).absolutePath + "/") } == true }
+            inBin.forEach { if (it.deleteRecursively()) moved++ else notMoved += it }
+            rest.groupBy { rootOf(it) }.forEach { (root, group) ->
+                if (root == null) { notMoved += group; return@forEach }
+                val r = com.nova.files.core.cleaner.Trash(root).moveToTrash(group)
+                moved += r.moved.size; notMoved += r.failed
+                // Tell the media library they're gone, so galleries stop showing them.
+                runCatching { android.media.MediaScannerConnection.scanFile(ctx, r.moved.filter { !it.isDirectory }.map { it.absolutePath }.toTypedArray(), null, null) }
+            }
+            RecycleResult(moved, notMoved)
+        }
+    }
+
     fun sizeOf(f: File): Long = if (f.isDirectory) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else f.length()
 
     /** Copy or move with space check; never overwrites (adds " (1)"). */

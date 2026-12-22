@@ -29,6 +29,7 @@ data class Clipboard(val files: List<File>, val move: Boolean)
 class AppState {
     var tab by mutableStateOf(Tab.HOME)
     var showSettings by mutableStateOf(false)
+    var showRecycleBin by mutableStateOf(false)
     var showSearch by mutableStateOf(false)
     var pendingSend by mutableStateOf<PendingSend?>(null)
     var clipboard by mutableStateOf<Clipboard?>(null)
